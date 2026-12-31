@@ -1,0 +1,6 @@
+{
+  "name": "Monitor de Repetição M1",
+  "description": "Plataforma profissional de análise histórica e identificação de padrões de repetição de candles M1 integrada à IQ Option.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
