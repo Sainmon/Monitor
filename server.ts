@@ -334,6 +334,13 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    const liveDurationMinutes =
+      body.liveDurationMinutes !== undefined ? parseBoundedInt(body.liveDurationMinutes, 1, 60) : undefined;
+    if (body.liveDurationMinutes !== undefined && liveDurationMinutes === undefined) {
+      res.status(400).json({ error: 'O limite de tempo deve estar entre 1 e 60 minutos.' });
+      return;
+    }
+
     let selectedWeekdays: number[] | undefined;
     if (body.selectedWeekdays !== undefined) {
       if (!Array.isArray(body.selectedWeekdays)) {
@@ -346,7 +353,14 @@ async function startServer(): Promise<void> {
     }
 
     try {
-      res.json(monitor.updateAnalysisConfig({ weeksCount, selectedWeekdays, topHoursLimit }));
+      res.json(
+        monitor.updateAnalysisConfig({
+          weeksCount,
+          selectedWeekdays,
+          topHoursLimit,
+          liveDurationMinutes,
+        }),
+      );
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao atualizar configuração.' });
     }

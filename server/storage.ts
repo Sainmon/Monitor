@@ -22,6 +22,7 @@ export interface PersistedAppState {
   weeksCount: number;
   selectedWeekdays: number[];
   topHoursLimit: number;
+  liveDurationMinutes: number;
 }
 
 export interface PersistedAssetAnalysis {
@@ -44,6 +45,7 @@ const DEFAULT_STATE: PersistedAppState = {
   weeksCount: 3,
   selectedWeekdays: [0, 1, 2, 3, 4, 5, 6],
   topHoursLimit: 3,
+  liveDurationMinutes: 1,
 };
 
 function ensureDir(dirPath: string): void {
@@ -130,6 +132,10 @@ export class MonitorStorage {
           typeof parsed.topHoursLimit === 'number' && Number.isInteger(parsed.topHoursLimit) && parsed.topHoursLimit >= 1 && parsed.topHoursLimit <= 12
             ? parsed.topHoursLimit
             : DEFAULT_STATE.topHoursLimit,
+        liveDurationMinutes:
+          typeof parsed.liveDurationMinutes === 'number' && Number.isInteger(parsed.liveDurationMinutes) && parsed.liveDurationMinutes >= 1 && parsed.liveDurationMinutes <= 60
+            ? parsed.liveDurationMinutes
+            : DEFAULT_STATE.liveDurationMinutes,
       };
     } catch {
       return { ...DEFAULT_STATE };

@@ -386,22 +386,30 @@ export function useMonitorApi() {
     [authFetch],
   );
 
+  const refreshLiveWatchlist = useCallback(async () => {
+    const data = await authFetch<{ items: PatternRecord[] }>('/api/live');
+    setLiveWatchlist(data.items);
+  }, [authFetch]);
+
   const updateAnalysisConfig = useCallback(
-    async (patch: { weeksCount?: number; selectedWeekdays?: number[]; topHoursLimit?: number }) => {
+    async (patch: {
+      weeksCount?: number;
+      selectedWeekdays?: number[];
+      topHoursLimit?: number;
+      liveDurationMinutes?: number;
+    }) => {
       const next = await authFetch<MonitorOverview>('/api/settings/analysis', {
         method: 'POST',
         body: JSON.stringify(patch),
       });
       setOverview(next);
+      if (patch.liveDurationMinutes !== undefined || patch.weeksCount !== undefined) {
+        await refreshLiveWatchlist();
+      }
       return next;
     },
-    [authFetch],
+    [authFetch, refreshLiveWatchlist],
   );
-
-  const refreshLiveWatchlist = useCallback(async () => {
-    const data = await authFetch<{ items: PatternRecord[] }>('/api/live');
-    setLiveWatchlist(data.items);
-  }, [authFetch]);
 
   return {
     bootLoading,

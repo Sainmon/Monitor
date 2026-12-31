@@ -5,6 +5,7 @@ import type {
   CompatibilityReport,
   ConnectionStatus,
   IqOptionAsset,
+  LiveWindowAnalysis,
   MonitorOverview,
   PatternFilters,
   PatternRecord,
@@ -175,6 +176,7 @@ export class MonitorService {
         weeksCount: this.state.weeksCount,
         selectedWeekdays: [...this.state.selectedWeekdays],
         topHoursLimit: this.state.topHoursLimit,
+        liveDurationMinutes: this.state.liveDurationMinutes,
       },
       monitoringActive: this.state.monitoringActive,
       lastUpdatedAt: this.state.lastUpdatedAt,
@@ -188,6 +190,7 @@ export class MonitorService {
     weeksCount?: number;
     selectedWeekdays?: number[];
     topHoursLimit?: number;
+    liveDurationMinutes?: number;
   }): MonitorOverview {
     const prevWeeks = this.state.weeksCount;
 
@@ -214,6 +217,17 @@ export class MonitorService {
         throw new Error('O limite de melhores horários deve estar entre 1 e 12.');
       }
       this.state.topHoursLimit = patch.topHoursLimit;
+    }
+
+    if (patch.liveDurationMinutes !== undefined) {
+      if (
+        !Number.isInteger(patch.liveDurationMinutes) ||
+        patch.liveDurationMinutes < 1 ||
+        patch.liveDurationMinutes > 60
+      ) {
+        throw new Error('O limite de tempo em tempo real deve estar entre 1 e 60 minutos.');
+      }
+      this.state.liveDurationMinutes = patch.liveDurationMinutes;
     }
 
     this.storage.saveState(this.state);
@@ -272,10 +286,80 @@ export class MonitorService {
     return filterPatterns(this.getAllPatterns(), filters);
   }
 
+  private computeWindowAnalysis(
+    p: PatternRecord,
+    durationMinutes: number,
+    nowSeconds: number,
+  ): LiveWindowAnalysis {
+    const safeDuration = Math.min(60, Math.max(1, Math.floor(durationMinutes)));
+    const startTs = p.nextTimestamp;
+    const endTs = startTs + safeDuration * 60;
+    const closeTime = getZonedParts(endTs, this.state.timezone).timeSlot;
+    const closed = nowSeconds >= endTs;
+
+    const candlesMap = this.storage.loadCandles(p.assetId);
+    const windowCandles: CandleM1[] = [];
+    for (let ts = startTs; ts < endTs; ts += 60) {
+      const c = candlesMap.get(ts);
+      if (c) windowCandles.push(c);
+    }
+
+    if (windowCandles.length === 0) {
+      return {
+        durationMinutes: safeDuration,
+        startTime: p.timeSlot,
+        closeTime,
+        endTimestamp: endTs,
+        candlesCount: 0,
+        closed,
+        comparison: nowSeconds >= startTs && !closed ? 'forming' : 'waiting',
+      };
+    }
+
+    const first = windowCandles[0];
+    const last = windowCandles[windowCandles.length - 1];
+    let min = first.min;
+    let max = first.max;
+    for (const c of windowCandles) {
+      if (c.min < min) min = c.min;
+      if (c.max > max) max = c.max;
+    }
+
+    const open = first.open;
+    const close = last.close;
+    const direction: 'up' | 'down' | 'doji' =
+      close > open ? 'up' : close < open ? 'down' : 'doji';
+
+    let comparison: PatternRecord['liveComparison'] = 'waiting';
+    if (!closed) {
+      comparison = 'forming';
+    } else if (p.status === 'confirmed' && p.dominantDirection) {
+      if (direction === p.dominantDirection) comparison = 'matched';
+      else if (direction === 'doji') comparison = 'doji';
+      else comparison = 'diverged';
+    }
+
+    return {
+      durationMinutes: safeDuration,
+      startTime: p.timeSlot,
+      closeTime,
+      endTimestamp: endTs,
+      open,
+      close,
+      min,
+      max,
+      direction,
+      candlesCount: windowCandles.length,
+      closed,
+      comparison,
+    };
+  }
+
   public getLiveWatchlist(): PatternRecord[] {
     const nowSeconds = Math.floor(Date.now() / 1000);
+    const durationMinutes = this.state.liveDurationMinutes ?? 1;
     const todayDow = getZonedParts(nowSeconds, this.state.timezone).dayOfWeek;
-    const windowStart = nowSeconds - 30 * 60;
+    const windowStart = nowSeconds - Math.max(30, durationMinutes + 15) * 60;
     const windowEnd = nowSeconds + 90 * 60;
 
     return this.getAllPatterns()
@@ -286,7 +370,15 @@ export class MonitorService {
           p.nextTimestamp >= windowStart &&
           p.nextTimestamp <= windowEnd,
       )
-      .sort((a, b) => a.nextTimestamp - b.nextTimestamp);
+      .sort((a, b) => a.nextTimestamp - b.nextTimestamp)
+      .map((p) => {
+        const windowAnalysis = this.computeWindowAnalysis(p, durationMinutes, nowSeconds);
+        return {
+          ...p,
+          windowAnalysis,
+          liveComparison: windowAnalysis.comparison,
+        };
+      });
   }
 
   public async checkCompatibility(): Promise<CompatibilityReport> {
@@ -568,10 +660,15 @@ export class MonitorService {
     }
 
     const nowSeconds = Math.floor(Date.now() / 1000);
+    const durationMinutes = this.state.liveDurationMinutes ?? 1;
     const patterns = this.patternsByAsset.get(assetId) ?? [];
     const updatedPatterns: PatternRecord[] = [];
 
     for (const p of patterns) {
+      const endTs = p.nextTimestamp + durationMinutes * 60;
+      const inDurationWindow = candle.from >= p.nextTimestamp && candle.from < endTs;
+      if (!inDurationWindow) continue;
+
       if (p.nextTimestamp === candle.from) {
         const closed = nowSeconds >= candle.to;
         const currentCandle = {
@@ -586,7 +683,15 @@ export class MonitorService {
         };
         p.currentCandle = currentCandle;
         p.liveComparison = computeLiveComparison(p.dominantDirection, p.status, currentCandle);
-        updatedPatterns.push({ ...p });
+      }
+
+      if (p.status === 'confirmed') {
+        const windowAnalysis = this.computeWindowAnalysis(p, durationMinutes, nowSeconds);
+        updatedPatterns.push({
+          ...p,
+          windowAnalysis,
+          liveComparison: windowAnalysis.comparison,
+        });
       }
     }
 

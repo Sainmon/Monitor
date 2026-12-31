@@ -108,6 +108,22 @@ export interface AnalysisConfig {
   weeksCount: number; // 2..8
   selectedWeekdays: number[]; // subset of 0..6
   topHoursLimit: number; // 1..12
+  liveDurationMinutes?: number; // 1..60 (default 1)
+}
+
+export interface LiveWindowAnalysis {
+  durationMinutes: number;
+  startTime: string; // HH:MM
+  closeTime: string; // HH:MM
+  endTimestamp: number; // Unix seconds (start + durationMinutes * 60)
+  open?: number;
+  close?: number;
+  min?: number;
+  max?: number;
+  direction?: 'up' | 'down' | 'doji';
+  candlesCount: number;
+  closed: boolean;
+  comparison: LiveComparisonStatus;
 }
 
 export interface TopHourEntry {
@@ -155,6 +171,7 @@ export interface PatternRecord {
     updatedAt: number;
   };
   liveComparison: LiveComparisonStatus;
+  windowAnalysis?: LiveWindowAnalysis;
 }
 
 export interface AssetAnalysisSummary {

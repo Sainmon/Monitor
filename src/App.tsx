@@ -278,6 +278,7 @@ export default function App() {
               liveTicks={api.liveTicks}
               onToggleMonitoring={(active) => void api.toggleMonitoring(active)}
               onRefreshLive={() => void api.refreshLiveWatchlist()}
+              onUpdateConfig={(patch) => void api.updateAnalysisConfig(patch)}
               onSelectAsset={handleSelectAsset}
               onNavigateConnection={() => handleNavigate('connection')}
             />
