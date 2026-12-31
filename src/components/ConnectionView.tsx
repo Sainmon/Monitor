@@ -9,25 +9,25 @@ import type {
 } from '../types.ts';
 import {
   analysisStateLabel,
+  assetMatchesMarket,
   connectionStateLabel,
   formatCurrency,
   formatTimestampBR,
+  getAllowedMarketsForAsset,
+  isAllowedAsset,
+  isAssetOpenInMarket,
+  MARKET_KEYS,
+  MARKET_LABELS,
 } from '../utils/format.ts';
 import { DropdownSelect, type DropdownOption } from './DropdownSelect.tsx';
 
-const MARKET_LABELS: Record<string, string> = {
-  all: 'Todos os mercados',
-  forex: 'Forex',
-  otc: 'OTC',
-  binary: 'Binárias / Turbo',
-  digital: 'Digitais',
-  crypto: 'Cripto',
-  stocks: 'Ações',
-  commodities: 'Commodities',
-  indices: 'Índices',
-  etf: 'ETFs',
-  other: 'Outros',
-};
+type TradingStatusFilter = 'open' | 'all' | 'closed';
+
+const TRADING_STATUS_OPTIONS: Array<DropdownOption<TradingStatusFilter>> = [
+  { value: 'open', label: 'Em negociação agora' },
+  { value: 'all', label: 'Todos (incl. fechados)' },
+  { value: 'closed', label: 'Fechados agora' },
+];
 
 interface ConnectionViewProps {
   connection: ConnectionStatus;
@@ -78,6 +78,7 @@ export function ConnectionView({
 
   const [assetSearch, setAssetSearch] = useState('');
   const [assetCategory, setAssetCategory] = useState<string>('all');
+  const [tradingStatus, setTradingStatus] = useState<TradingStatusFilter>('open');
   const [visibleCount, setVisibleCount] = useState(200);
   const [syncingId, setSyncingId] = useState<number | null>(null);
 
@@ -88,29 +89,35 @@ export function ConnectionView({
     return new Map(overview.assets.map((a) => [a.assetId, a]));
   }, [overview.assets]);
 
+  const allowedAssets = useMemo(
+    () => assets.filter((a) => isAllowedAsset(a)),
+    [assets],
+  );
+
+  const totalOpenCount = useMemo(
+    () => allowedAssets.filter((a) => isAssetOpenInMarket(a, 'all')).length,
+    [allowedAssets],
+  );
+  const totalClosedCount = allowedAssets.length - totalOpenCount;
+
   const marketCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: assets.length };
-    for (const a of assets) {
-      counts[a.category] = (counts[a.category] ?? 0) + 1;
+    const counts: Record<string, number> = {};
+    for (const key of MARKET_KEYS) {
+      counts[key] = 0;
+    }
+    for (const a of allowedAssets) {
+      for (const key of MARKET_KEYS) {
+        if (!assetMatchesMarket(a, key)) continue;
+        if (tradingStatus === 'open' && !isAssetOpenInMarket(a, key)) continue;
+        if (tradingStatus === 'closed' && isAssetOpenInMarket(a, key)) continue;
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
     }
     return counts;
-  }, [assets]);
+  }, [allowedAssets, tradingStatus]);
 
   const marketOptions: Array<DropdownOption<string>> = useMemo(() => {
-    const keys = [
-      'all',
-      'forex',
-      'otc',
-      'binary',
-      'digital',
-      'crypto',
-      'stocks',
-      'commodities',
-      'indices',
-      'etf',
-      'other',
-    ];
-    return keys.map((k) => ({
+    return MARKET_KEYS.map((k) => ({
       value: k,
       label: MARKET_LABELS[k] ?? k,
       hint: String(marketCounts[k] ?? 0),
@@ -119,12 +126,15 @@ export function ConnectionView({
 
   const filteredAssets = useMemo(() => {
     const q = assetSearch.trim().toLowerCase();
-    return assets.filter((a) => {
-      if (assetCategory !== 'all' && a.category !== assetCategory) return false;
+    return allowedAssets.filter((a) => {
+      if (!assetMatchesMarket(a, assetCategory)) return false;
+      const openHere = isAssetOpenInMarket(a, assetCategory);
+      if (tradingStatus === 'open' && !openHere) return false;
+      if (tradingStatus === 'closed' && openHere) return false;
       if (q && !a.symbol.toLowerCase().includes(q) && !a.rawName.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [assets, assetSearch, assetCategory]);
+  }, [allowedAssets, assetSearch, assetCategory, tradingStatus]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -182,8 +192,14 @@ export function ConnectionView({
   const handleRefreshAssets = async () => {
     setAssetsBusy(true);
     setError(null);
+    setFeedback(null);
     try {
-      await onRefreshAssets();
+      const updated = await onRefreshAssets();
+      const filteredUpdated = updated.filter((a) => isAllowedAsset(a));
+      const openNow = filteredUpdated.filter((a) => isAssetOpenInMarket(a, 'all')).length;
+      setFeedback(
+        `Lista atualizada: ${openNow} ativo(s) em negociação agora (${filteredUpdated.length} no total em OTC, Binárias e Digitais).`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar ativos.');
     } finally {
@@ -192,11 +208,12 @@ export function ConnectionView({
   };
 
   const handleSync = async (assetId: number) => {
+    const days = Math.min(63, Math.max(28, overview.config.weeksCount * 7 + 7));
     setSyncingId(assetId);
     setError(null);
     try {
-      await onSyncAssetHistory(assetId, 28);
-      setFeedback('Histórico M1 coletado e análise de 3 semanas concluída.');
+      await onSyncAssetHistory(assetId, days);
+      setFeedback(`Histórico M1 (${days}d) coletado e análise de ${overview.config.weeksCount} semanas concluída.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao coletar histórico M1.');
     } finally {
@@ -520,7 +537,7 @@ export function ConnectionView({
               Ativos disponíveis na IQ Option
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Selecione ativos para monitoramento contínuo e colete 28 dias de candles M1 para comparação das 3 semanas equivalentes.
+              Mostrando exclusivamente os mercados OTC, Binárias e Digitais com foco nos ativos em negociação agora.
             </p>
           </div>
 
@@ -533,7 +550,16 @@ export function ConnectionView({
                 setVisibleCount(200);
               }}
               placeholder="Buscar ativo..."
-              className="px-2.5 py-2 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 w-44"
+              className="px-2.5 py-2 text-xs rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 w-40"
+            />
+            <DropdownSelect
+              value={tradingStatus}
+              options={TRADING_STATUS_OPTIONS}
+              onChange={(val) => {
+                setTradingStatus(val);
+                setVisibleCount(200);
+              }}
+              minWidthClass="min-w-[180px]"
             />
             <DropdownSelect
               value={assetCategory}
@@ -557,20 +583,29 @@ export function ConnectionView({
         </div>
 
         {/* Total discovered markets summary strip */}
-        {assets.length > 0 && (
+        {allowedAssets.length > 0 && (
           <div className="px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
-            <span>{filteredAssets.length} ativo(s) encontrado(s)</span>
+            <span>{filteredAssets.length} exibido(s)</span>
             <span aria-hidden="true">·</span>
-            <span>{assets.length} total em todos os mercados IQ Option</span>
+            <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse" aria-hidden="true" />
+              {totalOpenCount} aberto(s) agora
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{totalClosedCount} fechado(s)</span>
+            <span aria-hidden="true">·</span>
+            <span>{allowedAssets.length} total (OTC, Binárias e Digitais)</span>
           </div>
         )}
 
         <div className="overflow-x-auto">
           {filteredAssets.length === 0 ? (
             <div className="p-8 text-xs text-slate-500 dark:text-slate-400">
-              {assets.length === 0
-                ? 'Conecte-se à IQ Option acima para descobrir automaticamente todos os mercados e ativos reais disponíveis.'
-                : 'Nenhum ativo corresponde à busca ou mercado selecionado.'}
+              {allowedAssets.length === 0
+                ? 'Conecte-se à IQ Option acima para descobrir automaticamente os ativos de OTC, Binárias e Digitais.'
+                : tradingStatus === 'open' && totalOpenCount === 0
+                  ? 'Nenhum ativo está em negociação neste instante. Altere o filtro para "Todos (incl. fechados)" ou clique em "Atualizar lista".'
+                  : 'Nenhum ativo corresponde à busca ou mercado selecionado.'}
             </div>
           ) : (
             <>
@@ -590,27 +625,42 @@ export function ConnectionView({
                   {filteredAssets.slice(0, visibleCount).map((asset) => {
                     const summary = summaryById.get(asset.id);
                     const isSyncing = syncingId === asset.id || summary?.analysisState === 'syncing';
+                    const openHere = isAssetOpenInMarket(asset, assetCategory);
+                    const visibleMarkets = getAllowedMarketsForAsset(asset, openHere);
+                    const primaryLabel =
+                      MARKET_LABELS[asset.category] ??
+                      (visibleMarkets[0] ? MARKET_LABELS[visibleMarkets[0]] : '—');
                     return (
                       <tr key={asset.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                         <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-slate-100">
-                          <button
-                            type="button"
-                            onClick={() => summary && onSelectAsset(asset.id)}
-                            className={summary ? 'hover:underline cursor-pointer' : 'cursor-default'}
-                          >
-                            {asset.symbol}
-                          </button>
-                          {!asset.enabled && (
-                            <span className="ml-2 text-[10px] font-normal text-slate-400">
-                              (fechado)
-                            </span>
-                          )}
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => summary && onSelectAsset(asset.id)}
+                              className={summary ? 'hover:underline cursor-pointer' : 'cursor-default'}
+                            >
+                              {asset.symbol}
+                            </button>
+                            {openHere ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse"
+                                  aria-hidden="true"
+                                />
+                                Aberto
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-normal text-slate-400 whitespace-nowrap">
+                                Fechado
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                          {MARKET_LABELS[asset.category] ?? asset.category}
-                          {asset.marketTypes && asset.marketTypes.length > 0 && (
+                          {primaryLabel}
+                          {visibleMarkets.length > 0 && (
                             <span className="ml-1.5 text-[10px] font-mono text-slate-400 dark:text-slate-500">
-                              ({asset.marketTypes.join(', ')})
+                              ({visibleMarkets.map((m) => MARKET_LABELS[m] ?? m).join(', ')})
                             </span>
                           )}
                         </td>

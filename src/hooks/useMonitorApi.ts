@@ -7,18 +7,9 @@ import type {
   ConnectionStatus,
   IqOptionAsset,
   MonitorOverview,
-  OperationalSignal,
   PatternFilters,
   PatternRecord,
-  SignalAlertEvent,
-  SignalPerformanceSummary,
 } from '../types.ts';
-import {
-  getNotificationPermission,
-  playSignalSound,
-  requestBrowserNotificationPermission,
-  showBrowserSignalNotification,
-} from '../utils/alerts.ts';
 
 interface LiveTickEntry {
   assetId: number;
@@ -32,22 +23,6 @@ const DEFAULT_CONNECTION: ConnectionStatus = {
   mode: 'PRACTICE',
   balances: [],
   reconnectAttempts: 0,
-};
-
-const EMPTY_PERFORMANCE: SignalPerformanceSummary = {
-  totalSignals: 0,
-  callCount: 0,
-  putCount: 0,
-  activeCount: 0,
-  closedCount: 0,
-  wins: 0,
-  losses: 0,
-  draws: 0,
-  noData: 0,
-  winRatePercent: null,
-  byAsset: [],
-  byWeekday: [],
-  byHour: [],
 };
 
 export function useMonitorApi() {
@@ -64,20 +39,7 @@ export function useMonitorApi() {
   const [assets, setAssets] = useState<IqOptionAsset[]>([]);
   const [liveWatchlist, setLiveWatchlist] = useState<PatternRecord[]>([]);
   const [liveTicks, setLiveTicks] = useState<LiveTickEntry[]>([]);
-  const [signals, setSignals] = useState<OperationalSignal[]>([]);
-  const [signalPerformance, setSignalPerformance] = useState<SignalPerformanceSummary>(EMPTY_PERFORMANCE);
-  const [activeAlert, setActiveAlert] = useState<SignalAlertEvent | null>(null);
-  const [soundEnabled, setSoundEnabled] = useState(false);
-  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
-  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(() =>
-    getNotificationPermission(),
-  );
   const [compatibility, setCompatibility] = useState<CompatibilityReport | null>(null);
-
-  const soundEnabledRef = useRef(soundEnabled);
-  soundEnabledRef.current = soundEnabled;
-  const notificationsEnabledRef = useRef(notificationsEnabled);
-  notificationsEnabledRef.current = notificationsEnabled;
 
   const assetsRef = useRef<IqOptionAsset[]>([]);
   assetsRef.current = assets;
@@ -140,43 +102,11 @@ export function useMonitorApi() {
               overview: MonitorOverview;
               assets: IqOptionAsset[];
               liveWatchlist: PatternRecord[];
-              signals: OperationalSignal[];
-              signalPerformance: SignalPerformanceSummary;
             };
             setConnection(payload.connection);
             setOverview(payload.overview);
             setAssets(payload.assets);
             setLiveWatchlist(payload.liveWatchlist);
-            setSignals(payload.signals ?? []);
-            setSignalPerformance(payload.signalPerformance ?? EMPTY_PERFORMANCE);
-            break;
-          }
-          case 'signals:updated': {
-            const payload = msg.data as {
-              signals: OperationalSignal[];
-              performance: SignalPerformanceSummary;
-            };
-            setSignals(payload.signals);
-            setSignalPerformance(payload.performance);
-            break;
-          }
-          case 'signal:alert': {
-            const alert = msg.data as SignalAlertEvent;
-            if (alert.kind === 'opportunity' || alert.kind === 'entry' || alert.kind === 'exit') {
-              setActiveAlert(alert);
-              if (soundEnabledRef.current) {
-                const soundKind =
-                  alert.kind === 'entry'
-                    ? alert.signal.direction === 'CALL'
-                      ? 'entry_call'
-                      : 'entry_put'
-                    : alert.kind;
-                playSignalSound(soundKind);
-              }
-              if (notificationsEnabledRef.current) {
-                showBrowserSignalNotification(alert);
-              }
-            }
             break;
           }
           case 'connection:status':
@@ -265,8 +195,6 @@ export function useMonitorApi() {
           overview: MonitorOverview;
           assets: IqOptionAsset[];
           liveWatchlist: PatternRecord[];
-          signals?: OperationalSignal[];
-          signalPerformance?: SignalPerformanceSummary;
           compatibility: CompatibilityReport | null;
         };
         if (!active) return;
@@ -275,8 +203,6 @@ export function useMonitorApi() {
         setOverview(data.overview);
         setAssets(data.assets);
         setLiveWatchlist(data.liveWatchlist);
-        setSignals(data.signals ?? []);
-        setSignalPerformance(data.signalPerformance ?? EMPTY_PERFORMANCE);
         setCompatibility(data.compatibility);
         setBootLoading(false);
         connectSocket(data.token);
@@ -477,32 +403,6 @@ export function useMonitorApi() {
     setLiveWatchlist(data.items);
   }, [authFetch]);
 
-  const resyncSignals = useCallback(async () => {
-    const data = await authFetch<{ signals: OperationalSignal[]; performance: SignalPerformanceSummary }>(
-      '/api/signals/sync',
-      { method: 'POST' },
-    );
-    setSignals(data.signals);
-    setSignalPerformance(data.performance);
-    return data;
-  }, [authFetch]);
-
-  const toggleNotifications = useCallback(async () => {
-    if (notificationsEnabled) {
-      setNotificationsEnabled(false);
-      return;
-    }
-    const perm = await requestBrowserNotificationPermission();
-    setNotificationPermission(perm);
-    if (perm === 'granted') {
-      setNotificationsEnabled(true);
-    }
-  }, [notificationsEnabled]);
-
-  const dismissAlert = useCallback(() => {
-    setActiveAlert(null);
-  }, []);
-
   return {
     bootLoading,
     bootError,
@@ -512,15 +412,6 @@ export function useMonitorApi() {
     assets,
     liveWatchlist,
     liveTicks,
-    signals,
-    signalPerformance,
-    activeAlert,
-    soundEnabled,
-    setSoundEnabled,
-    notificationsEnabled,
-    notificationPermission,
-    toggleNotifications,
-    dismissAlert,
     compatibility,
     checkCompatibility,
     connectCredentials,
@@ -538,6 +429,5 @@ export function useMonitorApi() {
     updateTimezone,
     updateAnalysisConfig,
     refreshLiveWatchlist,
-    resyncSignals,
   };
 }

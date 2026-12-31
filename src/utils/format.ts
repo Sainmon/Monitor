@@ -25,6 +25,82 @@ export const DAY_NAMES_SHORT_PT: readonly string[] = [
   'Sáb',
 ];
 
+export const ALLOWED_MARKET_KEYS = ['otc', 'binary', 'digital'] as const;
+
+export const MARKET_KEYS: readonly string[] = [
+  'all',
+  'otc',
+  'binary',
+  'digital',
+];
+
+export const MARKET_LABELS: Record<string, string> = {
+  all: 'Todos os mercados',
+  otc: 'OTC',
+  binary: 'Binárias',
+  digital: 'Digitais',
+};
+
+const ALLOWED_SET = new Set<string>(ALLOWED_MARKET_KEYS);
+
+export function isAllowedAsset(asset: {
+  category: string;
+  isOtc?: boolean;
+  marketTypes?: string[];
+}): boolean {
+  if (asset.isOtc || ALLOWED_SET.has(asset.category)) return true;
+  if (Array.isArray(asset.marketTypes)) {
+    return asset.marketTypes.some((m) => ALLOWED_SET.has(m));
+  }
+  return false;
+}
+
+export function getAllowedMarketsForAsset(asset: {
+  category: string;
+  isOtc?: boolean;
+  marketTypes?: string[];
+  openMarkets?: string[];
+}, openOnly = false): string[] {
+  const source =
+    openOnly && Array.isArray(asset.openMarkets) && asset.openMarkets.length > 0
+      ? asset.openMarkets
+      : asset.marketTypes ?? [];
+  const result = new Set<string>();
+  for (const m of source) {
+    if (ALLOWED_SET.has(m)) result.add(m);
+  }
+  if (asset.isOtc) result.add('otc');
+  if (ALLOWED_SET.has(asset.category)) result.add(asset.category);
+  return Array.from(result);
+}
+
+export function assetMatchesMarket(
+  asset: { category: string; isOtc?: boolean; marketTypes?: string[] },
+  marketKey: string,
+): boolean {
+  if (marketKey === 'all') return isAllowedAsset(asset);
+  if (marketKey === 'otc') {
+    return Boolean(asset.isOtc || asset.category === 'otc' || asset.marketTypes?.includes('otc'));
+  }
+  return asset.category === marketKey || Boolean(asset.marketTypes?.includes(marketKey));
+}
+
+export function isAssetOpenInMarket(
+  asset: { enabled?: boolean; openMarkets?: string[]; marketTypes?: string[]; category: string; isOtc?: boolean },
+  marketKey: string,
+): boolean {
+  if (marketKey === 'all') {
+    if (Array.isArray(asset.openMarkets)) {
+      return asset.openMarkets.some((m) => ALLOWED_SET.has(m));
+    }
+    return Boolean(asset.enabled) && isAllowedAsset(asset);
+  }
+  if (Array.isArray(asset.openMarkets)) {
+    return asset.openMarkets.includes(marketKey);
+  }
+  return Boolean(asset.enabled) && assetMatchesMarket(asset, marketKey);
+}
+
 export function formatDateBR(isoDate?: string): string {
   if (!isoDate) return '—';
   const [y, m, d] = isoDate.split('-');
@@ -274,142 +350,3 @@ export function exportPatternsCsv(rows: Array<{
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
-
-export function signalStatusLabel(status: import('../types.ts').SignalLifecycleStatus): string {
-  switch (status) {
-    case 'pattern_identified':
-      return 'Padrão identificado';
-    case 'waiting_time':
-      return 'Aguardando horário';
-    case 'opportunity_identified':
-      return 'Oportunidade identificada';
-    case 'entry_emitted':
-      return 'Sinal de entrada emitido';
-    case 'in_progress':
-      return 'Operação em acompanhamento';
-    case 'exit_emitted':
-      return 'Sinal de saída emitido';
-    case 'result_recorded':
-      return 'Resultado registrado';
-    case 'cancelled_unstable':
-      return 'Indisponível / cancelado';
-  }
-}
-
-export function signalOutcomeLabel(outcome: import('../types.ts').SignalOutcome): string {
-  switch (outcome) {
-    case 'win':
-      return 'Positivo';
-    case 'loss':
-      return 'Negativo';
-    case 'draw':
-      return 'Empate (Doji)';
-    case 'no_data':
-      return 'Sem dados';
-    default:
-      return 'Pendente';
-  }
-}
-
-export function signalOutcomeTextClass(outcome: import('../types.ts').SignalOutcome): string {
-  switch (outcome) {
-    case 'win':
-      return 'text-emerald-600 dark:text-emerald-400 font-semibold';
-    case 'loss':
-      return 'text-rose-600 dark:text-rose-400 font-semibold';
-    case 'draw':
-      return 'text-amber-600 dark:text-amber-400 font-medium';
-    default:
-      return 'text-slate-500 dark:text-slate-400';
-  }
-}
-
-export function signalVisualTone(
-  status: import('../types.ts').SignalLifecycleStatus,
-  direction: import('../types.ts').SignalDirection,
-): { border: string; text: string; bg: string } {
-  if (status === 'result_recorded' || status === 'cancelled_unstable' || status === 'exit_emitted') {
-    return {
-      border: 'border-slate-300 dark:border-slate-700',
-      text: 'text-slate-600 dark:text-slate-300',
-      bg: 'bg-slate-100/70 dark:bg-slate-800/40',
-    };
-  }
-  if (status === 'opportunity_identified' || status === 'waiting_time' || status === 'pattern_identified') {
-    return {
-      border: 'border-amber-400/70 dark:border-amber-600/60',
-      text: 'text-amber-700 dark:text-amber-300',
-      bg: 'bg-amber-50/70 dark:bg-amber-950/20',
-    };
-  }
-  if (direction === 'CALL') {
-    return {
-      border: 'border-emerald-500/80 dark:border-emerald-500/70',
-      text: 'text-emerald-700 dark:text-emerald-300',
-      bg: 'bg-emerald-50/80 dark:bg-emerald-950/25',
-    };
-  }
-  return {
-    border: 'border-rose-500/80 dark:border-rose-500/70',
-    text: 'text-rose-700 dark:text-rose-300',
-    bg: 'bg-rose-50/80 dark:bg-rose-950/25',
-  };
-}
-
-export function exportSignalsCsv(rows: import('../types.ts').OperationalSignal[]): void {
-  const header = [
-    'Ativo',
-    'Dia da Semana',
-    'Data',
-    'Direção',
-    'Entrada',
-    'Saída',
-    'Duração (min)',
-    'Padrão',
-    'Correspondências',
-    'Preço Referência',
-    'Preço Entrada',
-    'Preço Saída',
-    'Status',
-    'Resultado',
-    'Observação',
-  ];
-  const esc = (v: string | number | undefined) => {
-    const str = v === undefined ? '' : String(v);
-    return /[",\n;]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
-  };
-  const lines = [header.join(';')];
-  for (const s of rows) {
-    lines.push(
-      [
-        s.assetSymbol,
-        s.dayName,
-        formatDateBR(s.scheduledDate),
-        s.direction === 'CALL' ? 'CALL (COMPRA)' : 'PUT (VENDA)',
-        s.entryTime,
-        s.exitTime,
-        s.durationMinutes,
-        s.patternLabel,
-        `${s.patternMatchCount}/${s.patternPresentCount}`,
-        formatPrice(s.referencePrice),
-        formatPrice(s.entryPrice),
-        formatPrice(s.exitPrice),
-        signalStatusLabel(s.status),
-        signalOutcomeLabel(s.outcome),
-        s.statusNote ?? '',
-      ]
-        .map(esc)
-        .join(';'),
-    );
-  }
-  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `sinais-operacionais-m1-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-

@@ -6,11 +6,8 @@ import type {
   ConnectionStatus,
   IqOptionAsset,
   MonitorOverview,
-  OperationalSignal,
   PatternFilters,
   PatternRecord,
-  SignalAlertEvent,
-  SignalPerformanceSummary,
 } from '../src/types.ts';
 import {
   analyzeSingleAsset,
@@ -19,7 +16,6 @@ import {
   filterPatterns,
 } from './analysisEngine.ts';
 import { IqOptionClient, runCompatibilityCheck } from './iqoptionClient.ts';
-import { SignalEngine } from './signalEngine.ts';
 import { MonitorStorage, type PersistedAppState } from './storage.ts';
 import { getZonedParts, isValidTimeZone } from './timeUtils.ts';
 
@@ -28,9 +24,7 @@ export type MonitorEventPayload =
   | { type: 'assets:updated'; data: IqOptionAsset[] }
   | { type: 'analysis:progress'; data: AssetAnalysisSummary }
   | { type: 'overview:updated'; data: MonitorOverview }
-  | { type: 'candle:live'; data: { assetId: number; candle: CandleM1; updatedPatterns: PatternRecord[] } }
-  | { type: 'signals:updated'; data: { signals: OperationalSignal[]; performance: SignalPerformanceSummary } }
-  | { type: 'signal:alert'; data: SignalAlertEvent };
+  | { type: 'candle:live'; data: { assetId: number; candle: CandleM1; updatedPatterns: PatternRecord[] } };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -38,7 +32,6 @@ export class MonitorService {
   private storage: MonitorStorage;
   private state: PersistedAppState;
   private iqClient: IqOptionClient;
-  private signalEngine: SignalEngine;
   private summaries = new Map<number, AssetAnalysisSummary>();
   private patternsByAsset = new Map<number, PatternRecord[]>();
   private latestCandles = new Map<number, CandleM1>();
@@ -46,14 +39,10 @@ export class MonitorService {
   private lastCompatibility: CompatibilityReport | null = null;
   private listeners = new Set<(event: MonitorEventPayload) => void>();
   private livePersistTimers = new Map<number, ReturnType<typeof setTimeout>>();
-  private signalTickTimer: ReturnType<typeof setInterval> | null = null;
-  private signalsDirty = false;
-  private lastSignalsSavedAt = 0;
 
   constructor() {
     this.storage = new MonitorStorage();
     this.state = this.storage.loadState();
-    this.signalEngine = new SignalEngine(this.storage.loadSignals());
 
     this.iqClient = new IqOptionClient({
       onStatusChange: (status) => {
@@ -62,8 +51,8 @@ export class MonitorService {
           void this.handlePostConnect();
         }
       },
-      onAssetsDiscovered: (assets) => {
-        this.mergeDiscoveredAssets(assets);
+      onAssetsDiscovered: (assets, replaceCatalog) => {
+        this.mergeDiscoveredAssets(assets, Boolean(replaceCatalog));
       },
       onLiveCandle: (assetId, candle) => {
         this.handleLiveCandle(assetId, candle);
@@ -71,75 +60,6 @@ export class MonitorService {
     });
 
     this.hydrateCachedAnalyses();
-    this.resyncSignals(false);
-    this.startSignalLoop();
-  }
-
-  private startSignalLoop(): void {
-    if (this.signalTickTimer) return;
-    this.signalTickTimer = setInterval(() => {
-      const nowMs = Date.now();
-      const nowSeconds = Math.floor(nowMs / 1000);
-      const status = this.iqClient.getStatus();
-
-      const { changed, alerts } = this.signalEngine.tick({
-        nowSeconds,
-        nowMs,
-        monitoringActive: this.state.monitoringActive,
-        brokerConnected: this.iqClient.isConnected(),
-        lastBrokerSyncAt: status.lastSyncAt,
-        getCandle: (assetId, fromSeconds) => this.storage.loadCandles(assetId).get(fromSeconds),
-        getLatestCandle: (assetId) => this.latestCandles.get(assetId),
-      });
-
-      if (changed) {
-        this.signalsDirty = true;
-        this.emitSignalsUpdated();
-      }
-
-      for (const alert of alerts) {
-        this.emit({ type: 'signal:alert', data: alert });
-      }
-
-      if (this.signalsDirty && nowMs - this.lastSignalsSavedAt >= 3000) {
-        this.storage.saveSignals(this.signalEngine.getAll());
-        this.signalsDirty = false;
-        this.lastSignalsSavedAt = nowMs;
-      }
-    }, 1000);
-  }
-
-  private emitSignalsUpdated(): void {
-    this.emit({
-      type: 'signals:updated',
-      data: {
-        signals: this.signalEngine.getAll(),
-        performance: this.signalEngine.computePerformance(),
-      },
-    });
-  }
-
-  public getSignals(): OperationalSignal[] {
-    return this.signalEngine.getAll();
-  }
-
-  public getSignalPerformance(): SignalPerformanceSummary {
-    return this.signalEngine.computePerformance();
-  }
-
-  public resyncSignals(emitUpdate = true): OperationalSignal[] {
-    const nowSeconds = Math.floor(Date.now() / 1000);
-    const { changed } = this.signalEngine.syncFromConfirmedPatterns(
-      this.getAllPatterns(),
-      nowSeconds,
-      this.state.selectedWeekdays,
-    );
-    if (changed) {
-      this.storage.saveSignals(this.signalEngine.getAll());
-      this.lastSignalsSavedAt = Date.now();
-      if (emitUpdate) this.emitSignalsUpdated();
-    }
-    return this.signalEngine.getAll();
   }
 
   public subscribe(listener: (event: MonitorEventPayload) => void): () => void {
@@ -201,16 +121,37 @@ export class MonitorService {
     }
   }
 
-  private mergeDiscoveredAssets(incoming: IqOptionAsset[]): void {
+  private mergeDiscoveredAssets(incoming: IqOptionAsset[], replaceCatalog = false): void {
     const byId = new Map<number, IqOptionAsset>();
-    for (const existing of this.state.discoveredAssets) {
-      byId.set(existing.id, existing);
+    const storedIds = new Set(this.storage.listStoredAssetIds());
+
+    if (replaceCatalog) {
+      // Preserve monitored assets or those with stored candles, marking absent ones as closed right now
+      for (const existing of this.state.discoveredAssets) {
+        if (this.state.monitoredAssetIds.includes(existing.id) || storedIds.has(existing.id)) {
+          byId.set(existing.id, {
+            ...existing,
+            enabled: false,
+            openMarkets: [],
+            monitored: this.state.monitoredAssetIds.includes(existing.id),
+          });
+        }
+      }
+    } else {
+      for (const existing of this.state.discoveredAssets) {
+        byId.set(existing.id, existing);
+      }
     }
+
     for (const item of incoming) {
       const monitored = this.state.monitoredAssetIds.includes(item.id);
       byId.set(item.id, { ...item, monitored });
     }
-    this.state.discoveredAssets = Array.from(byId.values()).sort((a, b) => a.symbol.localeCompare(b.symbol));
+
+    this.state.discoveredAssets = Array.from(byId.values()).sort((a, b) => {
+      if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+      return a.symbol.localeCompare(b.symbol);
+    });
     this.storage.saveState(this.state);
     this.emit({ type: 'assets:updated', data: this.state.discoveredAssets });
   }
@@ -301,8 +242,6 @@ export class MonitorService {
           }
         }
       }
-    } else {
-      this.resyncSignals(true);
     }
 
     const overview = this.getOverview();
@@ -607,7 +546,6 @@ export class MonitorService {
         summary,
         patterns,
       });
-      this.resyncSignals(true);
     }
 
     return summary;
@@ -669,10 +607,6 @@ export class MonitorService {
     this.summaries.delete(assetId);
     this.patternsByAsset.delete(assetId);
     this.latestCandles.delete(assetId);
-    if (this.signalEngine.removeAssetSignals(assetId)) {
-      this.storage.saveSignals(this.signalEngine.getAll());
-      this.emitSignalsUpdated();
-    }
     this.state.monitoredAssetIds = this.state.monitoredAssetIds.filter((id) => id !== assetId);
     this.storage.saveState(this.state);
     if (this.iqClient.isConnected()) {

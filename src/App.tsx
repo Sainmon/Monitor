@@ -7,9 +7,7 @@ import {
   Menu,
   Moon,
   PlugZap,
-  Radio,
   Sun,
-  TrendingUp,
   X,
 } from 'lucide-react';
 import { useMonitorApi } from './hooks/useMonitorApi.ts';
@@ -18,16 +16,12 @@ import { AssetDetailView } from './components/AssetDetailView.tsx';
 import { PatternsExplorerView } from './components/PatternsExplorerView.tsx';
 import { LiveMonitorView } from './components/LiveMonitorView.tsx';
 import { ConnectionView } from './components/ConnectionView.tsx';
-import { SignalsView } from './components/SignalsView.tsx';
-import { SignalPerformanceView } from './components/SignalPerformanceView.tsx';
-import { connectionStateLabel, signalVisualTone } from './utils/format.ts';
+import { connectionStateLabel } from './utils/format.ts';
 
-type NavTab = 'overview' | 'signals' | 'performance' | 'asset' | 'patterns' | 'live' | 'connection';
+type NavTab = 'overview' | 'asset' | 'patterns' | 'live' | 'connection';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Visão Geral', icon: LayoutDashboard },
-  { id: 'signals', label: 'Sinais Operacionais', icon: Radio },
-  { id: 'performance', label: 'Desempenho', icon: TrendingUp },
   { id: 'asset', label: 'Análise por Ativo', icon: BarChart3 },
   { id: 'patterns', label: 'Padrões e Filtros', icon: Filter },
   { id: 'live', label: 'Tempo Real', icon: Activity },
@@ -77,7 +71,6 @@ export default function App() {
 
   const activeTitle = NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Visão Geral';
   const isConnected = api.connection.state === 'connected';
-  const activeSignalsCount = api.signalPerformance.activeCount;
 
   if (api.bootLoading) {
     return (
@@ -110,10 +103,6 @@ export default function App() {
       </div>
     );
   }
-
-  const alertTone = api.activeAlert
-    ? signalVisualTone(api.activeAlert.signal.status, api.activeAlert.signal.direction)
-    : null;
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 flex">
@@ -165,11 +154,6 @@ export default function App() {
                   <Icon className="w-4 h-4 shrink-0" />
                   <span className="truncate">{item.label}</span>
                 </span>
-                {item.id === 'signals' && activeSignalsCount > 0 && (
-                  <span className="font-mono tabular-nums text-[11px] opacity-80">
-                    {activeSignalsCount}
-                  </span>
-                )}
               </button>
             );
           })}
@@ -204,7 +188,7 @@ export default function App() {
           </button>
 
           <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-snug">
-            Gerador de sinais M1 · sem execução automática de ordens.
+            Plataforma analítica M1 · sem execução automática de ordens.
           </p>
         </div>
       </aside>
@@ -249,51 +233,6 @@ export default function App() {
 
         {/* Active View Canvas */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
-          {/* Global Real-Time Operational Signal Alert Strip */}
-          {api.activeAlert && alertTone && (
-            <div
-              role="alert"
-              className={`border rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${alertTone.border} ${alertTone.bg}`}
-            >
-              <div className="text-xs leading-relaxed">
-                <span className={`font-display font-bold mr-2 ${alertTone.text}`}>
-                  {api.activeAlert.kind === 'entry'
-                    ? `ENTRADA ${api.activeAlert.signal.direction} (${api.activeAlert.signal.direction === 'CALL' ? 'COMPRA' : 'VENDA'})`
-                    : api.activeAlert.kind === 'exit'
-                      ? `SAÍDA · ENCERRAR ${api.activeAlert.signal.direction}`
-                      : `OPORTUNIDADE EM BREVE · ${api.activeAlert.signal.direction}`}
-                </span>
-                <span className="text-slate-800 dark:text-slate-200 font-medium">
-                  {api.activeAlert.signal.assetSymbol}
-                </span>
-                <span className="mx-1.5 text-slate-400">·</span>
-                <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                  {api.activeAlert.signal.entryTime} → {api.activeAlert.signal.exitTime}
-                </span>
-                <span className="mx-1.5 text-slate-400">·</span>
-                <span className="text-slate-600 dark:text-slate-400">
-                  Padrão 3/3 semanas
-                </span>
-              </div>
-              <div className="flex items-center gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('signals')}
-                  className={`text-xs font-semibold underline cursor-pointer ${alertTone.text}`}
-                >
-                  Abrir sinais
-                </button>
-                <button
-                  type="button"
-                  onClick={api.dismissAlert}
-                  className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
-                  aria-label="Dispensar alerta"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          )}
 
           {activeTab === 'overview' && (
             <OverviewView
@@ -306,30 +245,6 @@ export default function App() {
               onToggleMonitoring={(active) => void api.toggleMonitoring(active)}
               onUpdateConfig={(patch) => void api.updateAnalysisConfig(patch)}
               onInspectHour={handleInspectHour}
-            />
-          )}
-
-          {activeTab === 'signals' && (
-            <SignalsView
-              connection={api.connection}
-              overview={api.overview}
-              signals={api.signals}
-              soundEnabled={api.soundEnabled}
-              onToggleSound={() => api.setSoundEnabled((prev) => !prev)}
-              notificationsEnabled={api.notificationsEnabled}
-              notificationPermission={api.notificationPermission}
-              onToggleNotifications={() => void api.toggleNotifications()}
-              onResyncSignals={api.resyncSignals}
-              onSelectAsset={handleSelectAsset}
-              onNavigateConnection={() => handleNavigate('connection')}
-            />
-          )}
-
-          {activeTab === 'performance' && (
-            <SignalPerformanceView
-              performance={api.signalPerformance}
-              darkMode={darkMode}
-              onNavigateSignals={() => handleNavigate('signals')}
             />
           )}
 

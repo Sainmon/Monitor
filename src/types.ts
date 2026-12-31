@@ -37,6 +37,8 @@ export interface IqOptionAsset {
   category:
     | 'forex'
     | 'binary'
+    | 'turbo'
+    | 'blitz'
     | 'digital'
     | 'otc'
     | 'crypto'
@@ -45,9 +47,10 @@ export interface IqOptionAsset {
     | 'indices'
     | 'etf'
     | 'other';
-  marketTypes?: string[]; // e.g., ['binary', 'turbo', 'digital', 'forex', 'cfd']
+  marketTypes?: string[]; // e.g., ['binary', 'turbo', 'blitz', 'digital', 'forex', 'cfd', 'otc']
+  openMarkets?: string[]; // subset of marketTypes actively open for trading right now
   isOtc: boolean;
-  enabled: boolean;
+  enabled: boolean; // true when tradable RIGHT NOW in at least one market
   monitored: boolean;
 }
 
@@ -158,6 +161,9 @@ export interface AssetAnalysisSummary {
   assetId: number;
   assetSymbol: string;
   category: IqOptionAsset['category'];
+  marketTypes?: string[];
+  openMarkets?: string[];
+  enabled?: boolean;
   isOtc: boolean;
   monitored: boolean;
   analysisState: 'idle' | 'syncing' | 'analyzed' | 'partial' | 'error';
@@ -237,84 +243,3 @@ export interface PatternFilters {
   limit?: number;
   offset?: number;
 }
-
-export type SignalDirection = 'CALL' | 'PUT';
-
-export type SignalLifecycleStatus =
-  | 'pattern_identified'
-  | 'waiting_time'
-  | 'opportunity_identified'
-  | 'entry_emitted'
-  | 'in_progress'
-  | 'exit_emitted'
-  | 'result_recorded'
-  | 'cancelled_unstable';
-
-export type SignalOutcome = 'pending' | 'win' | 'loss' | 'draw' | 'no_data';
-
-export interface OperationalSignal {
-  id: string; // Deterministic `${assetId}|${dayOfWeek}|${scheduledDate}|${entryTime}|${direction}`
-  patternId: string;
-  assetId: number;
-  assetSymbol: string;
-  dayOfWeek: number;
-  dayName: string;
-  direction: SignalDirection;
-  status: SignalLifecycleStatus;
-  patternLabel: string;
-  patternMatchCount: number;
-  patternPresentCount: number;
-  referenceDates: string[];
-  identifiedAt: number; // ms
-  scheduledDate: string; // YYYY-MM-DD
-  entryTime: string; // HH:MM
-  exitTime: string; // HH:MM
-  hour: number; // 0..23
-  durationMinutes: number; // 1 for M1 validated strategy
-  entryTimestamp: number; // Unix seconds
-  exitTimestamp: number; // Unix seconds
-  referencePrice?: number;
-  entryPrice?: number;
-  exitPrice?: number;
-  entryEmittedAt?: number; // ms
-  exitEmittedAt?: number; // ms
-  resultRecordedAt?: number; // ms
-  outcome: SignalOutcome;
-  statusNote?: string;
-}
-
-export interface SignalBreakdownRow {
-  key: string;
-  label: string;
-  total: number;
-  callCount: number;
-  putCount: number;
-  wins: number;
-  losses: number;
-  draws: number;
-  noData: number;
-  winRatePercent: number | null;
-}
-
-export interface SignalPerformanceSummary {
-  totalSignals: number;
-  callCount: number;
-  putCount: number;
-  activeCount: number;
-  closedCount: number;
-  wins: number;
-  losses: number;
-  draws: number;
-  noData: number;
-  winRatePercent: number | null;
-  byAsset: SignalBreakdownRow[];
-  byWeekday: SignalBreakdownRow[];
-  byHour: SignalBreakdownRow[];
-}
-
-export interface SignalAlertEvent {
-  kind: 'opportunity' | 'entry' | 'exit' | 'result' | 'cancelled';
-  signal: OperationalSignal;
-  timestamp: number;
-}
-

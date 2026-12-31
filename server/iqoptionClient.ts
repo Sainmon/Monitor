@@ -27,7 +27,7 @@ interface PendingRequest {
 
 export interface IqOptionClientEvents {
   onStatusChange: (status: ConnectionStatus) => void;
-  onAssetsDiscovered: (assets: IqOptionAsset[]) => void;
+  onAssetsDiscovered: (assets: IqOptionAsset[], replaceCatalog?: boolean) => void;
   onLiveCandle: (assetId: number, candle: CandleM1) => void;
 }
 
@@ -41,10 +41,11 @@ function maskEmail(email?: string): string | undefined {
 
 function normalizeSymbol(raw: string): { symbol: string; isOtc: boolean } {
   const upper = raw.trim().toUpperCase();
-  const isOtc = upper.includes('OTC') || upper.endsWith('-OTC');
+  const isOtc = upper.includes('OTC') || upper.endsWith('-OTC') || upper.endsWith('_OTC');
   const cleaned = upper
-    .replace(/[-_]?OTC$/i, '')
     .replace(/^(FRONT\.|BIN\.|DIG\.|CFD\.|FX\.|CRYPTO\.)/, '')
+    .replace(/[-_]?OP$/i, '')
+    .replace(/[-_]?OTC$/i, '')
     .replace(/^#/, '');
   if (/^[A-Z]{6}$/.test(cleaned)) {
     const base = cleaned.slice(0, 3);
@@ -60,39 +61,78 @@ function normalizeSymbol(raw: string): { symbol: string; isOtc: boolean } {
   };
 }
 
-function categorizeAsset(
-  raw: string,
-  isOtc: boolean,
-  marketHint: string,
-): IqOptionAsset['category'] {
-  if (isOtc) return 'otc';
-  const upper = raw.toUpperCase().replace(/^(FRONT\.|BIN\.|DIG\.|CFD\.|FX\.|CRYPTO\.)/, '');
-  const cleaned = upper.replace(/[-_]?OTC$/i, '').replace(/^#/, '');
+function normalizeMarketType(rawMarket: string): string {
+  const m = rawMarket.trim().toLowerCase();
+  if (m === 'binary-option' || m === 'binary') return 'binary';
+  if (m === 'digital-option' || m === 'digital') return 'digital';
+  return m;
+}
 
-  if (
-    marketHint === 'crypto' ||
-    /^(BTC|ETH|XRP|LTC|SOL|ADA|DOGE|EOS|DASH|ZEC|TRX|BNB|DOT|AVAX|MATIC|LINK|SHIB|BCH|ETC|XLM|UNI|ATOM|NEAR|ARB|OP|SUI|PEPE|APT)/.test(cleaned)
-  ) {
-    return 'crypto';
+const ALLOWED_MARKETS = new Set<string>(['binary', 'digital']);
+
+function categorizeAllowedAsset(
+  isOtc: boolean,
+  marketType: string,
+): 'otc' | 'binary' | 'digital' {
+  if (isOtc) return 'otc';
+  if (marketType === 'digital') return 'digital';
+  return 'binary';
+}
+
+function toUnixSeconds(value: unknown): number | null {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return num > 1_000_000_000_000 ? Math.floor(num / 1000) : Math.floor(num);
+}
+
+/**
+ * Evaluates IQ Option schedule windows to determine if an instrument is actively trading right now.
+ * Returns null if no schedule array is provided.
+ */
+function isScheduleOpenNow(schedule: unknown, nowSeconds: number): boolean | null {
+  if (!Array.isArray(schedule) || schedule.length === 0) return null;
+  let sawValidWindow = false;
+  for (const entry of schedule) {
+    let start: number | null = null;
+    let end: number | null = null;
+    if (Array.isArray(entry) && entry.length >= 2) {
+      start = toUnixSeconds(entry[0]);
+      end = toUnixSeconds(entry[1]);
+    } else if (entry && typeof entry === 'object') {
+      const obj = entry as Record<string, unknown>;
+      start = toUnixSeconds(obj.open ?? obj.from ?? obj.start);
+      end = toUnixSeconds(obj.close ?? obj.to ?? obj.end);
+    }
+    if (start !== null && end !== null) {
+      sawValidWindow = true;
+      if (nowSeconds >= start && nowSeconds <= end) {
+        return true;
+      }
+    }
   }
-  if (/^(XAU|XAG|GOLD|SILVER|OIL|BRENT|WTI|UKO|USO|NGAS|NATGAS|COPPER|PLATINUM|PALLADIUM|CORN|WHEAT|COFFEE|SUGAR)/.test(cleaned)) {
-    return 'commodities';
+  return sawValidWindow ? false : null;
+}
+
+function isInstrumentOpenNow(item: Record<string, unknown>, nowSeconds: number): boolean {
+  if (item.is_suspended === true) return false;
+  if (item.enabled === false) return false;
+  if (item.is_open === false) return false;
+  if (item.is_active === false) return false;
+
+  const scheduleOpen = isScheduleOpenNow(item.schedule, nowSeconds);
+  if (scheduleOpen !== null) return scheduleOpen;
+
+  if (item.is_open === true) return true;
+  return true;
+}
+
+function extractNumericActiveId(item: Record<string, unknown>, fallbackKey?: string): number {
+  const candidates = [item.active_id, item.underlying_id, item.id, fallbackKey];
+  for (const c of candidates) {
+    const n = Number(c);
+    if (Number.isInteger(n) && n > 0) return n;
   }
-  if (/^(SPX|SP500|US500|US100|NAS100|NDX|US30|DOW|DJI|DAX|GER30|GER40|UK100|FTSE|JP225|NIKKEI|FR40|CAC|EU50|STOXX|AUS200|HK50|HSI|IBEX|IT40|AEX|SMI)/.test(cleaned)) {
-    return 'indices';
-  }
-  if (/(ETF|SPY|QQQ|IWM|GLD|SLV|TLT|VOO|VTI|ARKK|XLF|XLE|XLK|EEM|DIA)$/.test(cleaned)) {
-    return 'etf';
-  }
-  if (marketHint === 'forex' || /^[A-Z]{6}$/.test(cleaned)) {
-    return 'forex';
-  }
-  if (marketHint === 'cfd' || marketHint === 'stocks') {
-    return 'stocks';
-  }
-  if (marketHint === 'digital') return 'digital';
-  if (marketHint === 'binary' || marketHint === 'turbo' || marketHint === 'blitz') return 'binary';
-  return 'other';
+  return 0;
 }
 
 function parseSsidFromSetCookie(headers: Headers): string | null {
@@ -652,51 +692,76 @@ export class IqOptionClient {
     byId: Map<number, IqOptionAsset>,
     id: number,
     rawName: string,
-    marketType: string,
-    enabled: boolean,
+    rawMarketType: string,
+    openNow: boolean,
   ): void {
     if (!Number.isInteger(id) || id <= 0 || !rawName) return;
+    const marketType = normalizeMarketType(rawMarketType);
+    if (!ALLOWED_MARKETS.has(marketType) && marketType !== 'otc') return;
+
+    const { symbol, isOtc } = normalizeSymbol(rawName);
+    const classified = categorizeAllowedAsset(isOtc, marketType);
     const existing = byId.get(id);
+
     if (existing) {
       const markets = new Set(existing.marketTypes ?? []);
-      markets.add(marketType);
+      if (ALLOWED_MARKETS.has(marketType)) markets.add(marketType);
+      if (isOtc) markets.add('otc');
       existing.marketTypes = Array.from(markets);
-      if (enabled) existing.enabled = true;
+
+      const openSet = new Set(existing.openMarkets ?? []);
+      if (openNow) {
+        if (ALLOWED_MARKETS.has(marketType)) openSet.add(marketType);
+        if (isOtc) openSet.add('otc');
+      }
+      existing.openMarkets = Array.from(openSet);
+      existing.enabled = existing.openMarkets.length > 0;
+
+      if (isOtc) {
+        existing.isOtc = true;
+        existing.category = 'otc';
+      }
       return;
     }
-    const { symbol, isOtc } = normalizeSymbol(rawName);
+
+    const markets = new Set<string>();
+    if (ALLOWED_MARKETS.has(marketType)) markets.add(marketType);
+    if (isOtc) markets.add('otc');
+
+    const openMarkets = openNow ? Array.from(markets) : [];
+
     byId.set(id, {
       id,
       symbol,
       rawName,
-      category: categorizeAsset(rawName, isOtc, marketType),
-      marketTypes: [marketType],
+      category: classified,
+      marketTypes: Array.from(markets),
+      openMarkets,
       isOtc,
-      enabled,
+      enabled: openNow,
       monitored: false,
     });
   }
 
-  private parseInitializationAssets(raw: unknown): IqOptionAsset[] {
+  private parseInitializationAssets(raw: unknown, nowSeconds = Math.floor(Date.now() / 1000)): IqOptionAsset[] {
     if (!raw || typeof raw !== 'object') return [];
     const data = raw as Record<string, unknown>;
     const byId = new Map<number, IqOptionAsset>();
 
-    // Collect across ALL market groups returned by IQ Option initialization data
-    const knownSections = ['binary', 'turbo', 'blitz', 'digital', 'forex', 'cfd', 'crypto', 'fx', 'multi'];
-    const sectionsToScan = new Set<string>([...knownSections, ...Object.keys(data)]);
+    // Collect strictly from Binary and Digital sections (OTC assets inside them are automatically tagged)
+    const allowedSections = ['binary', 'digital'];
 
-    for (const section of sectionsToScan) {
+    for (const section of allowedSections) {
       const group = data[section] as Record<string, unknown> | undefined;
       if (!group || typeof group !== 'object') continue;
       const actives = (group.actives ?? group.instruments) as Record<string, unknown> | undefined;
       if (!actives || typeof actives !== 'object') continue;
 
       for (const [idStr, itemRaw] of Object.entries(actives)) {
-        const id = Number(idStr);
-        if (!Number.isInteger(id) || id <= 0) continue;
         const item = itemRaw as Record<string, unknown> | undefined;
         if (!item) continue;
+        const id = extractNumericActiveId(item, idStr);
+        if (!id) continue;
         const name =
           typeof item.name === 'string' && item.name
             ? item.name
@@ -706,8 +771,8 @@ export class IqOptionClient {
                 ? item.description
                 : '';
         if (!name) continue;
-        const enabled = item.enabled !== false && item.is_suspended !== true;
-        this.upsertDiscoveredAsset(byId, id, name, section, enabled);
+        const openNow = isInstrumentOpenNow(item, nowSeconds);
+        this.upsertDiscoveredAsset(byId, id, name, section, openNow);
       }
     }
 
@@ -742,88 +807,128 @@ export class IqOptionClient {
     });
   }
 
+  private async sendRequestWithFallbackVersions(
+    name: string,
+    body: Record<string, unknown>,
+    versions: string[],
+    timeoutMs = 15000,
+  ): Promise<unknown | null> {
+    for (const version of versions) {
+      try {
+        const res = await this.sendRequest(name, body, version, timeoutMs);
+        if (res && typeof res === 'object') return res;
+      } catch {
+        // Try next version
+      }
+    }
+    return null;
+  }
+
   public async fetchAvailableAssets(): Promise<IqOptionAsset[]> {
     const byId = new Map<number, IqOptionAsset>();
+    const nowSeconds = Math.floor(Date.now() / 1000);
 
-    // 1. All Binary / Turbo / Blitz / Legacy markets via get-initialization-data
-    try {
-      const initData = await this.sendRequest('get-initialization-data', {}, '3.0', 20000);
-      for (const a of this.parseInitializationAssets(initData)) {
-        for (const m of a.marketTypes ?? [a.category]) {
-          this.upsertDiscoveredAsset(byId, a.id, a.rawName, m, a.enabled);
+    // 1. Binary & Digital (including their OTC assets) via get-initialization-data
+    const initData = await this.sendRequestWithFallbackVersions(
+      'get-initialization-data',
+      {},
+      ['3.0', '4.0', '2.0'],
+      20000,
+    );
+    if (initData) {
+      for (const a of this.parseInitializationAssets(initData, nowSeconds)) {
+        const allMarkets = a.marketTypes ?? [a.category];
+        const openSet = new Set(a.openMarkets ?? []);
+        for (const m of allMarkets) {
+          this.upsertDiscoveredAsset(byId, a.id, a.rawName, m, openSet.has(m));
         }
       }
-    } catch {
-      // Continue querying remaining markets
     }
 
-    // 2. Digital Options (all underlying assets, including suspended/after-hours)
-    try {
-      const digitalRaw = await this.sendRequest(
-        'digital-option-instruments.get-underlying-list',
-        { filter_suspended: false },
-        '1.0',
-        18000,
+    // 2. Digital Options (all underlying assets with real-time schedule check)
+    const digitalRaw = await this.sendRequestWithFallbackVersions(
+      'digital-option-instruments.get-underlying-list',
+      { filter_suspended: false },
+      ['1.0', '3.0'],
+      18000,
+    );
+    const underlying = (digitalRaw as { underlying?: Array<Record<string, unknown>> } | null)?.underlying;
+    if (Array.isArray(underlying)) {
+      for (const item of underlying) {
+        const id = extractNumericActiveId(item);
+        const name = typeof item.name === 'string' ? item.name : typeof item.ticker === 'string' ? item.ticker : '';
+        const openNow = isInstrumentOpenNow(item, nowSeconds);
+        this.upsertDiscoveredAsset(byId, id, name, 'digital', openNow);
+      }
+    }
+
+    // 3. Fallback digital-option instruments list
+    const digitalInstrumentsRes = await this.sendRequestWithFallbackVersions(
+      'get-instruments',
+      { type: 'digital-option' },
+      ['4.0', '3.0', '2.0'],
+      15000,
+    );
+    const digitalInstruments = (digitalInstrumentsRes as { instruments?: Array<Record<string, unknown>> } | null)?.instruments;
+    if (Array.isArray(digitalInstruments)) {
+      for (const item of digitalInstruments) {
+        const id = extractNumericActiveId(item);
+        const name =
+          typeof item.name === 'string'
+            ? item.name
+            : typeof item.ticker === 'string'
+              ? item.ticker
+              : typeof item.id_name === 'string'
+                ? item.id_name
+                : '';
+        const openNow = isInstrumentOpenNow(item, nowSeconds);
+        this.upsertDiscoveredAsset(byId, id, name, 'digital', openNow);
+      }
+    }
+
+    // 4. Top-assets feed strictly for Binary and Digital
+    for (const instType of ['binary-option', 'digital-option'] as const) {
+      const topRaw = await this.sendRequestWithFallbackVersions(
+        'get-top-assets',
+        { instrument_type: instType },
+        ['1.2', '1.0'],
+        10000,
       );
-      const underlying = (digitalRaw as { underlying?: Array<Record<string, unknown>> })?.underlying;
-      if (Array.isArray(underlying)) {
-        for (const item of underlying) {
-          const id = Number(item.active_id);
-          const name = typeof item.name === 'string' ? item.name : '';
-          this.upsertDiscoveredAsset(byId, id, name, 'digital', item.is_suspended !== true);
+      const rows = Array.isArray((topRaw as { data?: unknown } | null)?.data)
+        ? ((topRaw as { data: Array<Record<string, unknown>> }).data)
+        : Array.isArray(topRaw)
+          ? (topRaw as Array<Record<string, unknown>>)
+          : [];
+      for (const item of rows) {
+        const id = extractNumericActiveId(item);
+        const name =
+          typeof item.name === 'string'
+            ? item.name
+            : typeof item.ticker === 'string'
+              ? item.ticker
+              : typeof item.active_name === 'string'
+                ? item.active_name
+                : '';
+        if (!id || !name) continue;
+        if (!byId.has(id)) {
+          this.upsertDiscoveredAsset(
+            byId,
+            id,
+            name,
+            instType,
+            isInstrumentOpenNow(item, nowSeconds),
+          );
         }
-      }
-    } catch {
-      // Optional digital market source
-    }
-
-    // 3. FX Options market
-    try {
-      const fxRaw = await this.sendRequest(
-        'fx-option-instruments.get-instruments',
-        {},
-        '1.0',
-        15000,
-      );
-      const instruments = (fxRaw as { instruments?: Array<Record<string, unknown>> })?.instruments;
-      if (Array.isArray(instruments)) {
-        for (const item of instruments) {
-          const id = Number(item.active_id ?? item.id);
-          const name = typeof item.name === 'string' ? item.name : typeof item.underlying === 'string' ? item.underlying : '';
-          this.upsertDiscoveredAsset(byId, id, name, 'forex', item.is_suspended !== true);
-        }
-      }
-    } catch {
-      // Optional FX option source
-    }
-
-    // 4. CFD / Forex / Crypto / Stocks / Commodities / Indices / ETFs via get-instruments
-    for (const type of ['forex', 'cfd', 'crypto'] as const) {
-      try {
-        const res = await this.sendRequest('get-instruments', { type }, '4.0', 15000);
-        const instruments = (res as { instruments?: Array<Record<string, unknown>> })?.instruments;
-        if (Array.isArray(instruments)) {
-          for (const item of instruments) {
-            const id = Number(item.active_id ?? item.id);
-            const name =
-              typeof item.name === 'string'
-                ? item.name
-                : typeof item.ticker === 'string'
-                  ? item.ticker
-                  : typeof item.id_name === 'string'
-                    ? item.id_name
-                    : '';
-            this.upsertDiscoveredAsset(byId, id, name, type, item.enabled !== false && item.is_suspended !== true);
-          }
-        }
-      } catch {
-        // Optional market group
       }
     }
 
-    const list = Array.from(byId.values()).sort((a, b) => a.symbol.localeCompare(b.symbol));
+    const list = Array.from(byId.values()).sort((a, b) => {
+      if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+      return a.symbol.localeCompare(b.symbol);
+    });
+
     if (list.length > 0) {
-      this.events.onAssetsDiscovered(list);
+      this.events.onAssetsDiscovered(list, true);
     }
     return list;
   }

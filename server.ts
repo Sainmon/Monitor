@@ -113,8 +113,6 @@ async function startServer(): Promise<void> {
       overview: monitor.getOverview(),
       assets: monitor.getDiscoveredAssets(),
       liveWatchlist: monitor.getLiveWatchlist(),
-      signals: monitor.getSignals(),
-      signalPerformance: monitor.getSignalPerformance(),
       compatibility: monitor.getLastCompatibility(),
     });
   });
@@ -275,26 +273,6 @@ async function startServer(): Promise<void> {
     res.json({ items: monitor.getLiveWatchlist() });
   });
 
-  // Operational Signals & Real Performance Analytics
-  app.get('/api/signals', requireSession, (_req, res) => {
-    res.json({
-      signals: monitor.getSignals(),
-      performance: monitor.getSignalPerformance(),
-    });
-  });
-
-  app.get('/api/signals/performance', requireSession, (_req, res) => {
-    res.json(monitor.getSignalPerformance());
-  });
-
-  app.post('/api/signals/sync', requireSession, (_req, res) => {
-    const signals = monitor.resyncSignals(true);
-    res.json({
-      signals,
-      performance: monitor.getSignalPerformance(),
-    });
-  });
-
   app.get('/api/patterns', requireSession, (req, res) => {
     const statusRaw = typeof req.query.status === 'string' ? req.query.status : 'all';
     const status: PatternStatus | 'all' =
@@ -424,8 +402,6 @@ async function startServer(): Promise<void> {
                 overview: monitor.getOverview(),
                 assets: monitor.getDiscoveredAssets(),
                 liveWatchlist: monitor.getLiveWatchlist(),
-                signals: monitor.getSignals(),
-                signalPerformance: monitor.getSignalPerformance(),
               },
             }),
           );

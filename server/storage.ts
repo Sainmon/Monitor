@@ -4,7 +4,6 @@ import type {
   AssetAnalysisSummary,
   CandleM1,
   IqOptionAsset,
-  OperationalSignal,
   PatternRecord,
 } from '../src/types.ts';
 
@@ -12,7 +11,6 @@ const DATA_ROOT = path.resolve(process.cwd(), 'data');
 const CANDLES_DIR = path.join(DATA_ROOT, 'candles');
 const ANALYSIS_DIR = path.join(DATA_ROOT, 'analysis');
 const STATE_FILE = path.join(DATA_ROOT, 'state.json');
-const SIGNALS_FILE = path.join(DATA_ROOT, 'signals.json');
 
 export interface PersistedAppState {
   timezone: string;
@@ -284,24 +282,5 @@ export class MonitorStorage {
     const analysisFile = assertSafeChildPath(ANALYSIS_DIR, `${idStr}.json`);
     if (fs.existsSync(candleFile)) fs.unlinkSync(candleFile);
     if (fs.existsSync(analysisFile)) fs.unlinkSync(analysisFile);
-  }
-
-  public loadSignals(): OperationalSignal[] {
-    try {
-      if (!fs.existsSync(SIGNALS_FILE)) return [];
-      const raw = fs.readFileSync(SIGNALS_FILE, 'utf8');
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? (parsed as OperationalSignal[]) : [];
-    } catch {
-      return [];
-    }
-  }
-
-  public saveSignals(signals: OperationalSignal[]): void {
-    // Keep the most recent 2,000 signals to bound file size cleanly while retaining full real history
-    const trimmed = [...signals]
-      .sort((a, b) => b.entryTimestamp - a.entryTimestamp)
-      .slice(0, 2000);
-    writeJsonAtomic(SIGNALS_FILE, trimmed);
   }
 }

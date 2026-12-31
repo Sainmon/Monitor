@@ -12,6 +12,7 @@ import { ArrowRight, PlugZap, RefreshCw } from 'lucide-react';
 import type { ConnectionStatus, MonitorOverview, PatternRecord } from '../types.ts';
 import {
   analysisStateLabel,
+  assetMatchesMarket,
   connectionStateLabel,
   DAY_NAMES_PT,
   directionLabel,
@@ -22,6 +23,8 @@ import {
   formatTimestampBR,
   liveComparisonLabel,
   liveComparisonTextClass,
+  MARKET_KEYS,
+  MARKET_LABELS,
 } from '../utils/format.ts';
 import { DropdownSelect, type DropdownOption } from './DropdownSelect.tsx';
 import { useZonedClock } from '../hooks/useZonedClock.ts';
@@ -32,7 +35,7 @@ interface OverviewViewProps {
   liveWatchlist: PatternRecord[];
   darkMode: boolean;
   onSelectAsset: (assetId: number) => void;
-  onNavigate: (tab: 'overview' | 'signals' | 'performance' | 'asset' | 'patterns' | 'live' | 'connection') => void;
+  onNavigate: (tab: 'overview' | 'asset' | 'patterns' | 'live' | 'connection') => void;
   onToggleMonitoring: (active: boolean) => void;
   onUpdateConfig: (patch: { weeksCount?: number; selectedWeekdays?: number[]; topHoursLimit?: number }) => void;
   onInspectHour: (dayOfWeek: number | 'all', hour: number) => void;
@@ -64,19 +67,10 @@ const TOP_HOUR_DROPDOWN_OPTIONS: Array<DropdownOption<number>> = [1, 2, 3, 4, 5,
   label: n === 1 ? '1 melhor horário' : `${n} melhores horários`,
 }));
 
-const MARKET_FILTER_OPTIONS: Array<DropdownOption<string>> = [
-  { value: 'all', label: 'Todos os mercados' },
-  { value: 'forex', label: 'Forex' },
-  { value: 'otc', label: 'OTC' },
-  { value: 'binary', label: 'Binárias / Turbo' },
-  { value: 'digital', label: 'Digitais' },
-  { value: 'crypto', label: 'Cripto' },
-  { value: 'stocks', label: 'Ações' },
-  { value: 'commodities', label: 'Commodities' },
-  { value: 'indices', label: 'Índices' },
-  { value: 'etf', label: 'ETFs' },
-  { value: 'other', label: 'Outros' },
-];
+const MARKET_FILTER_OPTIONS: Array<DropdownOption<string>> = MARKET_KEYS.map((k) => ({
+  value: k,
+  label: MARKET_LABELS[k] ?? k,
+}));
 
 function getWeekdaySelectValue(selected: number[]): string {
   const sorted = [...selected].sort((a, b) => a - b);
@@ -161,8 +155,7 @@ export function OverviewView({
   };
 
   const filteredOverviewAssets = useMemo(() => {
-    if (marketFilter === 'all') return overview.assets;
-    return overview.assets.filter((a) => a.category === marketFilter);
+    return overview.assets.filter((a) => assetMatchesMarket(a, marketFilter));
   }, [overview.assets, marketFilter]);
 
   const metrics = [
@@ -449,10 +442,10 @@ export function OverviewView({
               </div>
               <button
                 type="button"
-                onClick={() => onNavigate('signals')}
+                onClick={() => onNavigate('live')}
                 className="text-xs font-medium text-slate-700 dark:text-slate-300 hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Sinais
+                Tempo real
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -707,7 +700,7 @@ export function OverviewView({
                       <td className="py-3 px-4">
                         <span className="font-semibold text-slate-900 dark:text-slate-100">{asset.assetSymbol}</span>
                         <span className="ml-2 text-[11px] text-slate-500 dark:text-slate-400">
-                          {asset.category}
+                          {MARKET_LABELS[asset.category] ?? asset.category}
                         </span>
                       </td>
                       <td className="py-3 px-3 text-slate-600 dark:text-slate-300">
