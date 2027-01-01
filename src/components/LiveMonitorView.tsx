@@ -25,7 +25,6 @@ interface LiveMonitorViewProps {
   onToggleMonitoring: (active: boolean) => void;
   onRefreshLive: () => void;
   onUpdateConfig: (patch: { liveDurationMinutes?: number }) => void;
-  onSelectAsset: (assetId: number) => void;
   onNavigateConnection: () => void;
 }
 
@@ -121,7 +120,6 @@ export function LiveMonitorView({
   onToggleMonitoring,
   onRefreshLive,
   onUpdateConfig,
-  onSelectAsset,
   onNavigateConnection,
 }: LiveMonitorViewProps) {
   const isConnected = connection.state === 'connected';
@@ -341,8 +339,7 @@ export function LiveMonitorView({
                   return (
                     <tr
                       key={p.id}
-                      onClick={() => onSelectAsset(p.assetId)}
-                      className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition-colors ${
+                      className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors ${
                         state.inProgress ? 'bg-emerald-50/25 dark:bg-emerald-950/15' : ''
                       }`}
                     >

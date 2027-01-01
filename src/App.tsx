@@ -1,9 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   Activity,
-  BarChart3,
-  Filter,
-  LayoutDashboard,
   Menu,
   Moon,
   PlugZap,
@@ -11,19 +8,13 @@ import {
   X,
 } from 'lucide-react';
 import { useMonitorApi } from './hooks/useMonitorApi.ts';
-import { OverviewView } from './components/OverviewView.tsx';
-import { AssetDetailView } from './components/AssetDetailView.tsx';
-import { PatternsExplorerView } from './components/PatternsExplorerView.tsx';
 import { LiveMonitorView } from './components/LiveMonitorView.tsx';
 import { ConnectionView } from './components/ConnectionView.tsx';
 import { connectionStateLabel } from './utils/format.ts';
 
-type NavTab = 'overview' | 'asset' | 'patterns' | 'live' | 'connection';
+type NavTab = 'live' | 'connection';
 
-const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
-  { id: 'overview', label: 'Visão Geral', icon: LayoutDashboard },
-  { id: 'asset', label: 'Análise por Ativo', icon: BarChart3 },
-  { id: 'patterns', label: 'Padrões e Filtros', icon: Filter },
+const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Activity }> = [
   { id: 'live', label: 'Tempo Real', icon: Activity },
   { id: 'connection', label: 'Conexão IQ Option', icon: PlugZap },
 ];
@@ -37,20 +28,9 @@ const TIMEZONES = [
 
 export default function App() {
   const api = useMonitorApi();
-  const [activeTab, setActiveTab] = useState<NavTab>('overview');
-  const [selectedAssetId, setSelectedAssetId] = useState<number | null>(null);
-  const [patternPreset, setPatternPreset] = useState<{ dayOfWeek: number | 'all'; hour: number | 'all' }>({
-    dayOfWeek: 'all',
-    hour: 'all',
-  });
+  const [activeTab, setActiveTab] = useState<NavTab>('live');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(true);
-
-  const handleInspectHour = (dayOfWeek: number | 'all', hour: number) => {
-    setPatternPreset({ dayOfWeek, hour });
-    setActiveTab('patterns');
-    setMobileMenuOpen(false);
-  };
 
   useEffect(() => {
     const root = document.documentElement;
@@ -58,18 +38,12 @@ export default function App() {
     else root.classList.remove('dark');
   }, [darkMode]);
 
-  const handleSelectAsset = (assetId: number) => {
-    setSelectedAssetId(assetId);
-    setActiveTab('asset');
-    setMobileMenuOpen(false);
-  };
-
   const handleNavigate = (tab: NavTab) => {
     setActiveTab(tab);
     setMobileMenuOpen(false);
   };
 
-  const activeTitle = NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Visão Geral';
+  const activeTitle = NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Tempo Real';
   const isConnected = api.connection.state === 'connected';
 
   if (api.bootLoading) {
@@ -223,52 +197,20 @@ export default function App() {
           <div className="shrink-0">
             <button
               type="button"
-              onClick={() => handleNavigate('connection')}
+              onClick={() => handleNavigate(activeTab === 'connection' ? 'live' : 'connection')}
               className="px-4 py-2 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {isConnected ? 'Gerenciar ativos' : 'Conectar IQ Option'}
+              {activeTab === 'connection'
+                ? 'Ver Tempo Real'
+                : isConnected
+                  ? 'Gerenciar ativos'
+                  : 'Conectar IQ Option'}
             </button>
           </div>
         </header>
 
         {/* Active View Canvas */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-6">
-
-          {activeTab === 'overview' && (
-            <OverviewView
-              connection={api.connection}
-              overview={api.overview}
-              liveWatchlist={api.liveWatchlist}
-              darkMode={darkMode}
-              onSelectAsset={handleSelectAsset}
-              onNavigate={handleNavigate}
-              onToggleMonitoring={(active) => void api.toggleMonitoring(active)}
-              onUpdateConfig={(patch) => void api.updateAnalysisConfig(patch)}
-              onInspectHour={handleInspectHour}
-            />
-          )}
-
-          {activeTab === 'asset' && (
-            <AssetDetailView
-              overview={api.overview}
-              connection={api.connection}
-              selectedAssetId={selectedAssetId}
-              onSelectAsset={handleSelectAsset}
-              fetchAssetDetail={api.fetchAssetDetail}
-              syncAssetHistory={api.syncAssetHistory}
-              onNavigateConnection={() => handleNavigate('connection')}
-            />
-          )}
-
-          {activeTab === 'patterns' && (
-            <PatternsExplorerView
-              overview={api.overview}
-              initialDayOfWeek={patternPreset.dayOfWeek}
-              initialHour={patternPreset.hour}
-              fetchPatterns={api.fetchPatterns}
-              onSelectAsset={handleSelectAsset}
-            />
-          )}
 
           {activeTab === 'live' && (
             <LiveMonitorView
@@ -279,7 +221,6 @@ export default function App() {
               onToggleMonitoring={(active) => void api.toggleMonitoring(active)}
               onRefreshLive={() => void api.refreshLiveWatchlist()}
               onUpdateConfig={(patch) => void api.updateAnalysisConfig(patch)}
-              onSelectAsset={handleSelectAsset}
               onNavigateConnection={() => handleNavigate('connection')}
             />
           )}
@@ -300,7 +241,6 @@ export default function App() {
               onSetAssetMonitored={api.setAssetMonitored}
               onSyncAssetHistory={api.syncAssetHistory}
               onRemoveAssetData={api.removeAssetData}
-              onSelectAsset={handleSelectAsset}
             />
           )}
         </main>

@@ -44,7 +44,6 @@ interface ConnectionViewProps {
   onSetAssetMonitored: (assetId: number, monitored: boolean) => Promise<unknown>;
   onSyncAssetHistory: (assetId: number, daysBack?: number) => Promise<unknown>;
   onRemoveAssetData: (assetId: number) => Promise<unknown>;
-  onSelectAsset: (assetId: number) => void;
 }
 
 export function ConnectionView({
@@ -62,7 +61,6 @@ export function ConnectionView({
   onSetAssetMonitored,
   onSyncAssetHistory,
   onRemoveAssetData,
-  onSelectAsset,
 }: ConnectionViewProps) {
   const [authTab, setAuthTab] = useState<'credentials' | 'ssid'>('credentials');
   const [mode, setMode] = useState<BalanceMode>(connection.mode ?? 'PRACTICE');
@@ -634,13 +632,7 @@ export function ConnectionView({
                       <tr key={asset.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                         <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-slate-100">
                           <div className="inline-flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => summary && onSelectAsset(asset.id)}
-                              className={summary ? 'hover:underline cursor-pointer' : 'cursor-default'}
-                            >
-                              {asset.symbol}
-                            </button>
+                            <span>{asset.symbol}</span>
                             {openHere ? (
                               <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
                                 <span
