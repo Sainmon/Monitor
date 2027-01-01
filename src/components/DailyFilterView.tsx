@@ -132,6 +132,21 @@ export function DailyFilterView({ overview, fetchDailyReport }: DailyFilterViewP
     return base;
   }, [report?.assets]);
 
+  const dayOptions: Array<DropdownOption<string>> = useMemo(() => {
+    const list: Array<DropdownOption<string>> = (report?.availableDates ?? []).map((opt) => ({
+      value: opt.date,
+      label: `${opt.label} · ${formatDateShortBR(opt.date)}`,
+      hint: opt.hasCandles ? 'com dados' : undefined,
+    }));
+    if (!list.some((o) => o.value === selectedDate)) {
+      list.unshift({
+        value: selectedDate,
+        label: report?.date === selectedDate ? `${report.dayName.split('-')[0]} · ${formatDateShortBR(selectedDate)}` : formatDateBR(selectedDate),
+      });
+    }
+    return list;
+  }, [report?.availableDates, report?.date, report?.dayName, selectedDate]);
+
   // Scope items by asset first so the 5 summary cards accurately show the day rate for All or the chosen asset
   const scopedItems: DailyReportItem[] = useMemo(() => {
     const all = report?.items ?? [];
@@ -279,13 +294,21 @@ export function DailyFilterView({ overview, fetchDailyReport }: DailyFilterViewP
         </div>
       </div>
 
-      {/* Day Picker Buttons */}
-      <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] p-4 space-y-3">
+      {/* Day Picker Bar */}
+      <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="text-xs font-medium text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
-            <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-            Escolher dia do relatório
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5 whitespace-nowrap">
+              <Calendar className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              Escolher dia do relatório
+            </span>
+            <DropdownSelect
+              value={selectedDate}
+              options={dayOptions}
+              onChange={(date) => handleSelectDate(date)}
+              minWidthClass="min-w-[190px]"
+            />
+          </div>
 
           <div className="flex items-center gap-2">
             <button
@@ -314,39 +337,6 @@ export function DailyFilterView({ overview, fetchDailyReport }: DailyFilterViewP
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          {(report?.availableDates ?? []).map((opt) => {
-            const isSelected = selectedDate === opt.date;
-            return (
-              <button
-                key={opt.date}
-                type="button"
-                onClick={() => handleSelectDate(opt.date)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
-                  isSelected
-                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-sky-600 dark:border-sky-500 dark:text-white'
-                    : opt.hasCandles
-                      ? 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      : 'border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                }`}
-              >
-                {opt.isToday && (
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full motion-safe:animate-pulse shrink-0 ${
-                      isSelected ? 'bg-emerald-300' : 'bg-emerald-500'
-                    }`}
-                    aria-hidden="true"
-                  />
-                )}
-                <span>{opt.label}</span>
-                <span className="font-mono text-[11px] opacity-80">
-                  {formatDateShortBR(opt.date)}
-                </span>
-              </button>
-            );
-          })}
         </div>
       </div>
 
