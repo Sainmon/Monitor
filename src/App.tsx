@@ -12,6 +12,8 @@ import { useMonitorApi } from './hooks/useMonitorApi.ts';
 import { LiveMonitorView } from './components/LiveMonitorView.tsx';
 import { ConnectionView } from './components/ConnectionView.tsx';
 import { DailyFilterView } from './components/DailyFilterView.tsx';
+import { PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { connectionStateLabel } from './utils/format.ts';
 
 type NavTab = 'connection' | 'live' | 'filter';
@@ -155,6 +157,8 @@ export default function App() {
             </select>
           </div>
 
+          <PWAInstallButton />
+
           <button
             type="button"
             onClick={() => setDarkMode((prev) => !prev)}
@@ -287,6 +291,7 @@ export default function App() {
           </div>
         </nav>
       </div>
+      <OfflineIndicator />
     </div>
   );
 }
