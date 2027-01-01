@@ -471,3 +471,119 @@ export function filterPatterns(patterns: PatternRecord[], filters: PatternFilter
     total: matched.length,
   };
 }
+
+/**
+ * Evaluates all confirmed N/N repetition patterns for a single target date (YYYY-MM-DD)
+ * against its exact N equivalent prior weekdays using only real stored M1 candles.
+ */
+export function buildConfirmedPatternsForDate(params: {
+  assetId: number;
+  assetSymbol: string;
+  candles: Map<number, CandleM1>;
+  targetDate: string; // YYYY-MM-DD in timeZone
+  timeZone: string;
+  weeksCount: number;
+  nowSeconds: number;
+}): {
+  dayOfWeek: number;
+  dayName: string;
+  referenceDates: string[];
+  patterns: PatternRecord[];
+} {
+  const { assetId, assetSymbol, candles, targetDate, timeZone, nowSeconds } = params;
+  const weeksCount = Math.min(8, Math.max(2, Math.floor(params.weeksCount)));
+  const targetDow = getZonedParts(zonedDateTimeToUnix(targetDate, '12:00', timeZone), timeZone).dayOfWeek;
+  const { referenceDates } = getEquivalentDatesForWeekday(targetDate, targetDow, weeksCount);
+  const targetSet = new Set<string>([...referenceDates, targetDate]);
+
+  // Index only candles falling on the target date or its N reference dates
+  const index = new Map<string, CandleM1>();
+  for (const c of candles.values()) {
+    const parts = getZonedParts(c.from, timeZone);
+    if (targetSet.has(parts.date)) {
+      index.set(`${parts.date}|${parts.timeSlot}`, c);
+    }
+  }
+
+  const patterns: PatternRecord[] = [];
+  for (let hour = 0; hour < 24; hour++) {
+    const hh = String(hour).padStart(2, '0');
+    for (let minute = 0; minute < 60; minute++) {
+      const mm = String(minute).padStart(2, '0');
+      const timeSlot = `${hh}:${mm}`;
+
+      const observations: WeekObservation[] = [];
+      let anyPresent = false;
+      for (const d of referenceDates) {
+        const candle = index.get(`${d}|${timeSlot}`);
+        if (candle) {
+          anyPresent = true;
+          observations.push({
+            date: d,
+            timestamp: candle.from,
+            direction: candle.direction,
+            open: candle.open,
+            close: candle.close,
+            min: candle.min,
+            max: candle.max,
+            volume: candle.volume,
+          });
+        } else {
+          observations.push({
+            date: d,
+            timestamp: zonedDateTimeToUnix(d, timeSlot, timeZone),
+            direction: 'missing' as CandleDirection,
+          });
+        }
+      }
+      if (!anyPresent) continue;
+
+      const { status, matchCount, presentCount, dominantDirection } = classifyObservations(observations, weeksCount);
+      if (status !== 'confirmed') continue;
+
+      const nextTimestamp = zonedDateTimeToUnix(targetDate, timeSlot, timeZone);
+      const liveCandleRaw = index.get(`${targetDate}|${timeSlot}`);
+      const currentCandle = liveCandleRaw
+        ? {
+            from: liveCandleRaw.from,
+            open: liveCandleRaw.open,
+            close: liveCandleRaw.close,
+            min: liveCandleRaw.min,
+            max: liveCandleRaw.max,
+            direction: liveCandleRaw.direction,
+            closed: nowSeconds >= liveCandleRaw.to,
+            updatedAt: Date.now(),
+          }
+        : undefined;
+
+      patterns.push({
+        id: `${assetId}|${targetDow}|${timeSlot}|${referenceDates.join(',')}`,
+        assetId,
+        assetSymbol,
+        dayOfWeek: targetDow,
+        dayName: DAY_NAMES_PT[targetDow],
+        timeSlot,
+        hour,
+        minute,
+        observations,
+        requiredWeeks: weeksCount,
+        matchCount,
+        presentCount,
+        dominantDirection,
+        status,
+        nextDate: targetDate,
+        nextTimestamp,
+        currentCandle,
+        liveComparison: computeLiveComparison(dominantDirection, status, currentCandle),
+      });
+    }
+  }
+
+  return {
+    dayOfWeek: targetDow,
+    dayName: DAY_NAMES_PT[targetDow],
+    referenceDates,
+    patterns,
+  };
+}
+

@@ -273,6 +273,18 @@ async function startServer(): Promise<void> {
     res.json({ items: monitor.getLiveWatchlist() });
   });
 
+  app.get('/api/reports/daily', requireSession, (req, res) => {
+    const dateRaw =
+      typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+        ? req.query.date
+        : undefined;
+    const durationMinutes =
+      req.query.durationMinutes !== undefined
+        ? parseBoundedInt(req.query.durationMinutes, 1, 60)
+        : undefined;
+    res.json(monitor.getDailyReport({ date: dateRaw, durationMinutes }));
+  });
+
   app.get('/api/patterns', requireSession, (req, res) => {
     const statusRaw = typeof req.query.status === 'string' ? req.query.status : 'all';
     const status: PatternStatus | 'all' =

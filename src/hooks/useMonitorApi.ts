@@ -5,6 +5,7 @@ import type {
   CandleM1,
   CompatibilityReport,
   ConnectionStatus,
+  DailyReportResponse,
   IqOptionAsset,
   MonitorOverview,
   PatternFilters,
@@ -391,6 +392,17 @@ export function useMonitorApi() {
     setLiveWatchlist(data.items);
   }, [authFetch]);
 
+  const fetchDailyReport = useCallback(
+    async (params?: { date?: string; durationMinutes?: number }) => {
+      const qs = new URLSearchParams();
+      if (params?.date) qs.set('date', params.date);
+      if (params?.durationMinutes !== undefined) qs.set('durationMinutes', String(params.durationMinutes));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return authFetch<DailyReportResponse>(`/api/reports/daily${suffix}`);
+    },
+    [authFetch],
+  );
+
   const updateAnalysisConfig = useCallback(
     async (patch: {
       weeksCount?: number;
@@ -437,5 +449,6 @@ export function useMonitorApi() {
     updateTimezone,
     updateAnalysisConfig,
     refreshLiveWatchlist,
+    fetchDailyReport,
   };
 }

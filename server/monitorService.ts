@@ -4,6 +4,10 @@ import type {
   CandleM1,
   CompatibilityReport,
   ConnectionStatus,
+  DailyReportDateOption,
+  DailyReportItem,
+  DailyReportResponse,
+  DailyResultStatus,
   IqOptionAsset,
   LiveWindowAnalysis,
   MonitorOverview,
@@ -12,13 +16,22 @@ import type {
 } from '../src/types.ts';
 import {
   analyzeSingleAsset,
+  buildConfirmedPatternsForDate,
   buildMonitorOverview,
   computeLiveComparison,
   filterPatterns,
 } from './analysisEngine.ts';
 import { IqOptionClient, runCompatibilityCheck } from './iqoptionClient.ts';
 import { MonitorStorage, type PersistedAppState } from './storage.ts';
-import { getZonedParts, isValidTimeZone } from './timeUtils.ts';
+import {
+  addCalendarDays,
+  DAY_NAMES_PT,
+  DAY_NAMES_SHORT_PT,
+  getCalendarDayOfWeek,
+  getEquivalentDatesForWeekday,
+  getZonedParts,
+  isValidTimeZone,
+} from './timeUtils.ts';
 
 export type MonitorEventPayload =
   | { type: 'connection:status'; data: ConnectionStatus }
@@ -379,6 +392,166 @@ export class MonitorService {
           liveComparison: windowAnalysis.comparison,
         };
       });
+  }
+
+  public getDailyReport(params?: { date?: string; durationMinutes?: number }): DailyReportResponse {
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const todayDate = getZonedParts(nowSeconds, this.state.timezone).date;
+    const rawDate = params?.date;
+    const targetDate =
+      rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayDate;
+
+    const rawDuration = params?.durationMinutes ?? this.state.liveDurationMinutes ?? 1;
+    const durationMinutes = Math.min(60, Math.max(1, Math.floor(rawDuration)));
+    const weeksCount = this.state.weeksCount;
+    const targetDow = getCalendarDayOfWeek(targetDate);
+    const targetDayName = DAY_NAMES_PT[targetDow];
+    const isToday = targetDate === todayDate;
+    const isFuture = targetDate > todayDate;
+    const { referenceDates } = getEquivalentDatesForWeekday(targetDate, targetDow, weeksCount);
+
+    // Collect assets that have stored candles
+    const assetIds = new Set<number>([...this.summaries.keys(), ...this.storage.listStoredAssetIds()]);
+    const assetsList: Array<{ assetId: number; assetSymbol: string; candlesCount: number }> = [];
+    const patternsForDay: PatternRecord[] = [];
+    let minStoredDate: string | null = null;
+    let maxStoredDate: string | null = null;
+
+    for (const assetId of assetIds) {
+      const candles = this.storage.loadCandles(assetId);
+      if (candles.size === 0) continue;
+
+      const summary = this.summaries.get(assetId);
+      const discovered = this.state.discoveredAssets.find((a) => a.id === assetId);
+      const assetSymbol = summary?.assetSymbol ?? discovered?.symbol ?? `ID ${assetId}`;
+      assetsList.push({ assetId, assetSymbol, candlesCount: candles.size });
+
+      if (summary?.oldestCandleDate) {
+        if (!minStoredDate || summary.oldestCandleDate < minStoredDate) minStoredDate = summary.oldestCandleDate;
+      }
+      if (summary?.newestCandleDate) {
+        if (!maxStoredDate || summary.newestCandleDate > maxStoredDate) maxStoredDate = summary.newestCandleDate;
+      }
+
+      if (isToday && this.patternsByAsset.has(assetId)) {
+        const cached = this.patternsByAsset.get(assetId) ?? [];
+        for (const p of cached) {
+          if (p.status === 'confirmed' && p.dayOfWeek === targetDow && p.nextDate === targetDate) {
+            patternsForDay.push(p);
+          }
+        }
+      } else {
+        const built = buildConfirmedPatternsForDate({
+          assetId,
+          assetSymbol,
+          candles,
+          targetDate,
+          timeZone: this.state.timezone,
+          weeksCount,
+          nowSeconds,
+        });
+        for (const p of built.patterns) {
+          patternsForDay.push(p);
+        }
+      }
+    }
+
+    assetsList.sort((a, b) => a.assetSymbol.localeCompare(b.assetSymbol));
+
+    const items: DailyReportItem[] = patternsForDay
+      .map((p) => {
+        const windowAnalysis = this.computeWindowAnalysis(p, durationMinutes, nowSeconds);
+        let resultStatus: DailyResultStatus;
+        if (windowAnalysis.closed) {
+          if (windowAnalysis.candlesCount === 0 || !windowAnalysis.direction) {
+            resultStatus = 'no_data';
+          } else {
+            resultStatus = windowAnalysis.comparison === 'matched'
+              ? 'matched'
+              : windowAnalysis.comparison === 'doji'
+                ? 'doji'
+                : 'diverged';
+          }
+        } else if (nowSeconds >= p.nextTimestamp) {
+          resultStatus = 'forming';
+        } else {
+          resultStatus = 'waiting';
+        }
+        return {
+          ...p,
+          windowAnalysis,
+          liveComparison: windowAnalysis.comparison,
+          resultStatus,
+        };
+      })
+      .sort((a, b) => a.nextTimestamp - b.nextTimestamp || a.assetSymbol.localeCompare(b.assetSymbol));
+
+    let matched = 0;
+    let diverged = 0;
+    let doji = 0;
+    let noData = 0;
+    let inProgress = 0;
+    let waiting = 0;
+
+    for (const item of items) {
+      if (item.resultStatus === 'matched') matched++;
+      else if (item.resultStatus === 'diverged') diverged++;
+      else if (item.resultStatus === 'doji') doji++;
+      else if (item.resultStatus === 'no_data') noData++;
+      else if (item.resultStatus === 'forming') inProgress++;
+      else waiting++;
+    }
+
+    const decided = matched + diverged;
+    const hitRate = decided > 0 ? Math.round((matched / decided) * 100) : null;
+
+    // Build quick selector for the last 10 days up to today
+    const availableDates: DailyReportDateOption[] = [];
+    for (let offset = 0; offset < 10; offset++) {
+      const d = addCalendarDays(todayDate, -offset);
+      const dow = getCalendarDayOfWeek(d);
+      const short = DAY_NAMES_SHORT_PT[dow];
+      const hasCandles =
+        minStoredDate !== null &&
+        maxStoredDate !== null &&
+        d >= minStoredDate &&
+        d <= maxStoredDate;
+      availableDates.push({
+        date: d,
+        dayOfWeek: dow,
+        dayShortName: short,
+        label: offset === 0 ? 'Hoje' : offset === 1 ? 'Ontem' : short,
+        isToday: offset === 0,
+        hasCandles,
+      });
+    }
+
+    return {
+      date: targetDate,
+      dayOfWeek: targetDow,
+      dayName: targetDayName,
+      isToday,
+      isFuture,
+      timezone: this.state.timezone,
+      weeksCount,
+      durationMinutes,
+      referenceDates,
+      generatedAt: Date.now(),
+      assets: assetsList,
+      availableDates,
+      summary: {
+        total: items.length,
+        matched,
+        diverged,
+        doji,
+        noData,
+        inProgress,
+        waiting,
+        decided,
+        hitRate,
+      },
+      items,
+    };
   }
 
   public async checkCompatibility(): Promise<CompatibilityReport> {

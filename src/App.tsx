@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Activity,
+  Filter,
   Menu,
   Moon,
   PlugZap,
@@ -10,13 +11,15 @@ import {
 import { useMonitorApi } from './hooks/useMonitorApi.ts';
 import { LiveMonitorView } from './components/LiveMonitorView.tsx';
 import { ConnectionView } from './components/ConnectionView.tsx';
+import { DailyFilterView } from './components/DailyFilterView.tsx';
 import { connectionStateLabel } from './utils/format.ts';
 
-type NavTab = 'live' | 'connection';
+type NavTab = 'connection' | 'live' | 'filter';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Activity }> = [
-  { id: 'live', label: 'Tempo Real', icon: Activity },
   { id: 'connection', label: 'Conexão IQ Option', icon: PlugZap },
+  { id: 'live', label: 'Tempo Real', icon: Activity },
+  { id: 'filter', label: 'Filtro', icon: Filter },
 ];
 
 const TIMEZONES = [
@@ -243,32 +246,38 @@ export default function App() {
               onRemoveAssetData={api.removeAssetData}
             />
           )}
+          {activeTab === 'filter' && (
+            <DailyFilterView
+              overview={api.overview}
+              fetchDailyReport={api.fetchDailyReport}
+            />
+          )}
         </main>
 
         {/* Bottom Navigation Bar */}
         <nav
           aria-label="Navegação inferior"
-          className="sticky bottom-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0F1520]/95 backdrop-blur-xs px-4 py-2"
+          className="sticky bottom-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0F1520]/95 backdrop-blur-xs px-3 sm:px-4 py-2"
         >
-          <div className="max-w-[1440px] mx-auto grid grid-cols-2 sm:flex sm:items-center sm:justify-center gap-2 sm:gap-3">
+          <div className="max-w-[1440px] mx-auto grid grid-cols-3 sm:flex sm:items-center sm:justify-center gap-2 sm:gap-3">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
               const label =
-                item.id === 'connection' && !isConnected ? 'Conectar IQ Option' : item.label;
+                item.id === 'connection' && !isConnected ? 'Conectar IQ' : item.label;
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => handleNavigate(item.id)}
-                  className={`flex items-center justify-center gap-2 px-4 py-2.5 sm:min-w-[200px] rounded-md text-xs sm:text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2.5 sm:min-w-[175px] rounded-md text-xs sm:text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     isActive
                       ? 'bg-slate-900 text-white dark:bg-slate-800 dark:text-slate-100'
                       : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100 border border-slate-200 dark:border-slate-800'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
-                  <span>{label}</span>
+                  <span className="truncate">{label}</span>
                   {item.id === 'connection' && isConnected && (
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
                   )}

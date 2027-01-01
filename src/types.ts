@@ -260,3 +260,55 @@ export interface PatternFilters {
   limit?: number;
   offset?: number;
 }
+
+export type DailyResultStatus =
+  | 'matched'
+  | 'diverged'
+  | 'doji'
+  | 'forming'
+  | 'waiting'
+  | 'no_data';
+
+export interface DailyReportItem extends PatternRecord {
+  resultStatus: DailyResultStatus;
+  windowAnalysis: LiveWindowAnalysis;
+}
+
+export interface DailyReportSummary {
+  total: number;
+  matched: number;
+  diverged: number;
+  doji: number;
+  noData: number;
+  inProgress: number;
+  waiting: number;
+  decided: number;
+  hitRate: number | null;
+}
+
+export interface DailyReportDateOption {
+  date: string; // YYYY-MM-DD
+  dayOfWeek: number;
+  dayShortName: string;
+  label: string; // e.g. "Hoje", "Ontem", "Ter"
+  isToday: boolean;
+  hasCandles: boolean;
+}
+
+export interface DailyReportResponse {
+  date: string; // YYYY-MM-DD
+  dayOfWeek: number;
+  dayName: string;
+  isToday: boolean;
+  isFuture: boolean;
+  timezone: string;
+  weeksCount: number;
+  durationMinutes: number;
+  referenceDates: string[]; // N equivalent prior dates used
+  generatedAt: number;
+  assets: Array<{ assetId: number; assetSymbol: string; candlesCount: number }>;
+  availableDates: DailyReportDateOption[];
+  summary: DailyReportSummary;
+  items: DailyReportItem[];
+}
+
