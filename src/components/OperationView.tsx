@@ -14,8 +14,8 @@ import type {
   BalanceMode,
   CandleM1,
   ConnectionStatus,
-  IqOptionAsset,
   MonitorOverview,
+  PatternRecord,
 } from '../types.ts';
 import {
   directionLabel,
@@ -24,7 +24,6 @@ import {
   formatCurrency,
   formatPrice,
   formatTimestampBR,
-  isAllowedAsset,
   isAssetOpenInMarket,
   MARKET_LABELS,
 } from '../utils/format.ts';
@@ -40,23 +39,24 @@ interface LiveTickEntry {
 
 interface RegisteredOperation {
   id: string;
+  patternId?: string;
   assetId: number;
   assetSymbol: string;
   direction: 'up' | 'down';
   amount: number;
   currency: string;
   durationMinutes: number;
-  entryPrice: number;
-  openedAt: number; // unix seconds
+  entryPrice?: number;
+  openedAt: number; // unix seconds (scheduled start when reserved)
   closesAt: number; // unix seconds
   closePrice?: number;
-  status: 'open' | 'won' | 'lost' | 'tie' | 'no_data';
+  status: 'reserved' | 'open' | 'won' | 'lost' | 'tie' | 'no_data';
 }
 
 interface OperationViewProps {
   connection: ConnectionStatus;
   overview: MonitorOverview;
-  assets: IqOptionAsset[];
+  liveWatchlist: PatternRecord[];
   liveTicks: LiveTickEntry[];
   fetchAssetCandles: (assetId: number, limit?: number) => Promise<{ assetId: number; candles: CandleM1[] }>;
   onSetBalanceMode: (mode: BalanceMode) => Promise<ConnectionStatus>;
@@ -121,7 +121,7 @@ function formatCountdown(seconds: number): string {
 export function OperationView({
   connection,
   overview,
-  assets,
+  liveWatchlist,
   liveTicks,
   fetchAssetCandles,
   onSetBalanceMode,
@@ -129,14 +129,13 @@ export function OperationView({
 }: OperationViewProps) {
   const isConnected = connection.state === 'connected';
   const currency = connection.activeBalance?.currency ?? 'USD';
+  const defaultLiveDuration = overview.config.liveDurationMinutes ?? 1;
 
-  // Prioritized asset list: assets with real stored candles first, then open OTC/Binárias/Digitais
+  // Show ONLY assets that actually have collected historical/live M1 candles
   const selectableAssets = useMemo(() => {
-    const withCandlesIds = new Set(overview.assets.filter((s) => s.candlesCount > 0).map((s) => s.assetId));
-    const byId = new Map<number, { id: number; symbol: string; category: string; isOpen: boolean; hasCandles: boolean }>();
-
-    for (const s of overview.assets) {
-      byId.set(s.assetId, {
+    return overview.assets
+      .filter((s) => s.candlesCount > 0)
+      .map((s) => ({
         id: s.assetId,
         symbol: s.assetSymbol,
         category: MARKET_LABELS[s.category] ?? s.category,
@@ -150,38 +149,22 @@ export function OperationView({
           },
           'all',
         ),
-        hasCandles: s.candlesCount > 0,
+        candlesCount: s.candlesCount,
+      }))
+      .sort((a, b) => {
+        if (a.isOpen !== b.isOpen) return a.isOpen ? -1 : 1;
+        return a.symbol.localeCompare(b.symbol);
       });
-    }
-
-    for (const a of assets) {
-      if (!isAllowedAsset(a)) continue;
-      if (!byId.has(a.id)) {
-        byId.set(a.id, {
-          id: a.id,
-          symbol: a.symbol,
-          category: MARKET_LABELS[a.category] ?? a.category,
-          isOpen: isAssetOpenInMarket(a, 'all'),
-          hasCandles: withCandlesIds.has(a.id),
-        });
-      }
-    }
-
-    return Array.from(byId.values()).sort((a, b) => {
-      if (a.hasCandles !== b.hasCandles) return a.hasCandles ? -1 : 1;
-      if (a.isOpen !== b.isOpen) return a.isOpen ? -1 : 1;
-      return a.symbol.localeCompare(b.symbol);
-    });
-  }, [overview.assets, assets]);
+  }, [overview.assets]);
 
   const [selectedAssetId, setSelectedAssetId] = useState<number | null>(null);
   const [timeframeMinutes, setTimeframeMinutes] = useState<number>(1);
   const [expirationIdx, setExpirationIdx] = useState<number>(() => {
-    const idx = EXPIRATION_OPTIONS.indexOf(overview.config.liveDurationMinutes ?? 1);
+    const idx = EXPIRATION_OPTIONS.indexOf(defaultLiveDuration);
     return idx >= 0 ? idx : 0;
   });
   const [amount, setAmount] = useState<number>(10);
-  const [feedTab, setFeedTab] = useState<'ops' | 'ticks'>('ops');
+  const [feedTab, setFeedTab] = useState<'ops' | 'ticks' | 'entries'>('ops');
 
   const [candles, setCandles] = useState<CandleM1[]>([]);
   const [chartLoading, setChartLoading] = useState(false);
@@ -189,7 +172,11 @@ export function OperationView({
   const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1000));
 
   useEffect(() => {
-    if (selectedAssetId === null && selectableAssets.length > 0) {
+    if (selectableAssets.length === 0) {
+      if (selectedAssetId !== null) setSelectedAssetId(null);
+      return;
+    }
+    if (selectedAssetId === null || !selectableAssets.some((a) => a.id === selectedAssetId)) {
       setSelectedAssetId(selectableAssets[0].id);
     }
   }, [selectableAssets, selectedAssetId]);
@@ -227,6 +214,8 @@ export function OperationView({
   useEffect(() => {
     if (selectedAssetId !== null) {
       void loadCandles(selectedAssetId);
+    } else {
+      setCandles([]);
     }
   }, [selectedAssetId, loadCandles]);
 
@@ -249,38 +238,79 @@ export function OperationView({
     });
   }, [liveTicks, selectedAssetId]);
 
-  // Settle any expired registered operations strictly using real candle close prices
+  // Auto-enter reserved operations when their scheduled time arrives, and auto-close when time ends
   useEffect(() => {
-    const hasExpired = ops.some((o) => o.status === 'open' && nowSeconds >= o.closesAt);
-    if (!hasExpired) return;
+    const needsTransition = ops.some(
+      (o) =>
+        (o.status === 'reserved' && nowSeconds >= o.openedAt) ||
+        (o.status === 'open' && nowSeconds >= o.closesAt),
+    );
+    if (!needsTransition) return;
 
     setOps((prev) =>
       prev.map((o) => {
-        if (o.status !== 'open' || nowSeconds < o.closesAt) return o;
-        // Look up latest real price from liveTicks or loaded candles for this asset
-        const tick = liveTicks.find(
-          (t) => t.assetId === o.assetId && t.candle.from <= o.closesAt && t.candle.to >= o.closesAt - 60,
-        );
-        const candleMatch =
-          o.assetId === selectedAssetId
-            ? [...candles]
-                .reverse()
-                .find((c) => c.from <= o.closesAt)
-            : undefined;
-        const closePrice = tick?.candle.close ?? candleMatch?.close;
+        const matchedPattern = o.patternId
+          ? liveWatchlist.find((p) => p.id === o.patternId)
+          : undefined;
 
-        if (closePrice === undefined) {
-          return { ...o, status: 'no_data' };
+        let current = o;
+
+        // Reserved -> Open at exact scheduled timestamp using real candle open/price
+        if (current.status === 'reserved' && nowSeconds >= current.openedAt) {
+          const startTick = liveTicks.find(
+            (t) => t.assetId === current.assetId && t.candle.from <= current.openedAt && t.candle.to > current.openedAt,
+          );
+          const startCandle =
+            current.assetId === selectedAssetId
+              ? candles.find((c) => c.from <= current.openedAt && c.to > current.openedAt)
+              : undefined;
+          const entryPrice =
+            matchedPattern?.windowAnalysis?.open ??
+            matchedPattern?.currentCandle?.open ??
+            startTick?.candle.open ??
+            startCandle?.open ??
+            liveTicks.find((t) => t.assetId === current.assetId)?.candle.close;
+          current = {
+            ...current,
+            entryPrice: entryPrice ?? current.entryPrice,
+            status: 'open',
+          };
         }
-        if (closePrice === o.entryPrice) {
-          return { ...o, closePrice, status: 'tie' };
+
+        // Open -> Settled automatically at closesAt using real closing candle price
+        if (current.status === 'open' && nowSeconds >= current.closesAt) {
+          const closeTick = liveTicks.find(
+            (t) =>
+              t.assetId === current.assetId &&
+              t.candle.from <= current.closesAt &&
+              t.candle.to >= current.closesAt - 60,
+          );
+          const candleMatch =
+            current.assetId === selectedAssetId
+              ? [...candles].reverse().find((c) => c.from <= current.closesAt)
+              : undefined;
+          const closePrice =
+            matchedPattern?.windowAnalysis?.close ??
+            closeTick?.candle.close ??
+            candleMatch?.close;
+
+          if (current.entryPrice === undefined || closePrice === undefined) {
+            return { ...current, closePrice, status: 'no_data' };
+          }
+          if (closePrice === current.entryPrice) {
+            return { ...current, closePrice, status: 'tie' };
+          }
+          const won =
+            current.direction === 'up'
+              ? closePrice > current.entryPrice
+              : closePrice < current.entryPrice;
+          return { ...current, closePrice, status: won ? 'won' : 'lost' };
         }
-        const won =
-          o.direction === 'up' ? closePrice > o.entryPrice : closePrice < o.entryPrice;
-        return { ...o, closePrice, status: won ? 'won' : 'lost' };
+
+        return current;
       }),
     );
-  }, [nowSeconds, ops, liveTicks, candles, selectedAssetId]);
+  }, [nowSeconds, ops, liveTicks, liveWatchlist, candles, selectedAssetId]);
 
   const selectedAsset = selectableAssets.find((a) => a.id === selectedAssetId) ?? null;
   const assetOptions: Array<DropdownOption<number>> = useMemo(
@@ -288,7 +318,7 @@ export function OperationView({
       selectableAssets.map((a) => ({
         value: a.id,
         label: a.symbol,
-        hint: a.hasCandles ? (a.isOpen ? 'Aberto · M1' : a.category) : a.isOpen ? 'Aberto' : a.category,
+        hint: a.isOpen ? 'Aberto' : a.category,
       })),
     [selectableAssets],
   );
@@ -319,6 +349,59 @@ export function OperationView({
     () => ops.find((o) => o.status === 'open' && o.assetId === selectedAssetId),
     [ops, selectedAssetId],
   );
+
+  const opsByPatternId = useMemo(() => {
+    const map = new Map<string, RegisteredOperation>();
+    for (const o of ops) {
+      if (o.patternId && !map.has(o.patternId)) {
+        map.set(o.patternId, o);
+      }
+    }
+    return map;
+  }, [ops]);
+
+  // Exactly up to 5 upcoming confirmed entries from liveWatchlist (keeping reserved/active ones visible until closed)
+  const upcomingEntries = useMemo(() => {
+    const candidates = liveWatchlist
+      .filter((p) => {
+        if (p.status !== 'confirmed') return false;
+        const existing = opsByPatternId.get(p.id);
+        const endTs = p.nextTimestamp + defaultLiveDuration * 60;
+        if (existing && (existing.status === 'reserved' || existing.status === 'open') && nowSeconds < endTs) {
+          return true;
+        }
+        return p.nextTimestamp > nowSeconds;
+      })
+      .sort((a, b) => a.nextTimestamp - b.nextTimestamp);
+    return candidates.slice(0, 5);
+  }, [liveWatchlist, opsByPatternId, defaultLiveDuration, nowSeconds]);
+
+  const handleReserveEntry = (p: PatternRecord) => {
+    if (p.dominantDirection !== 'up' && p.dominantDirection !== 'down') return;
+    const existing = opsByPatternId.get(p.id);
+    if (existing && existing.status === 'reserved') {
+      // Allow canceling a reservation before it enters
+      setOps((prev) => prev.filter((o) => o.id !== existing.id));
+      return;
+    }
+    if (existing && existing.status === 'open') return;
+
+    const safeAmount = Math.max(1, Number.isFinite(amount) ? amount : 1);
+    const entry: RegisteredOperation = {
+      id: `res-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      patternId: p.id,
+      assetId: p.assetId,
+      assetSymbol: p.assetSymbol,
+      direction: p.dominantDirection,
+      amount: safeAmount,
+      currency,
+      durationMinutes: defaultLiveDuration,
+      openedAt: p.nextTimestamp,
+      closesAt: p.nextTimestamp + defaultLiveDuration * 60,
+      status: 'reserved',
+    };
+    setOps((prev) => [entry, ...prev].slice(0, 100));
+  };
 
   const handleRegister = (direction: 'up' | 'down') => {
     if (!selectedAsset || latestPrice === undefined) return;
@@ -427,7 +510,7 @@ export function OperationView({
             />
           ) : (
             <div className="text-xs text-slate-500 dark:text-slate-400 px-1">
-              Nenhum ativo disponível ainda
+              Nenhum ativo coletado ainda
             </div>
           )}
         </div>
@@ -645,6 +728,17 @@ export function OperationView({
             >
               Recebidos ({liveTicks.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setFeedTab('entries')}
+              className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
+                feedTab === 'entries'
+                  ? 'border-sky-500 text-slate-900 dark:text-slate-100'
+                  : 'border-transparent text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              Entradas ({upcomingEntries.length})
+            </button>
           </div>
           {feedTab === 'ops' && ops.length > 0 && (
             <button
@@ -677,6 +771,7 @@ export function OperationView({
                 <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
                   {ops.slice(0, 20).map((o) => {
                     const remaining = o.closesAt - nowSeconds;
+                    const toStart = o.openedAt - nowSeconds;
                     return (
                       <tr key={o.id}>
                         <td className="py-2.5 px-3 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
@@ -689,7 +784,7 @@ export function OperationView({
                           {directionSymbol(o.direction)} {o.direction === 'up' ? 'Acima' : 'Abaixo'}
                         </td>
                         <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {formatPrice(o.entryPrice)}
+                          {o.entryPrice !== undefined ? formatPrice(o.entryPrice) : 'Na reserva'}
                           {o.closePrice !== undefined && (
                             <span className="block text-[10px] text-slate-400">
                               → {formatPrice(o.closePrice)}
@@ -697,6 +792,12 @@ export function OperationView({
                           )}
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap font-medium">
+                          {o.status === 'reserved' && (
+                            <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-sky-600 dark:text-sky-400">
+                              <span className="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0" />
+                              Entra em {formatCountdown(toStart)}
+                            </span>
+                          )}
                           {o.status === 'open' && (
                             <span className="inline-flex items-center gap-1.5 font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse" />
@@ -714,6 +815,103 @@ export function OperationView({
                           )}
                           {o.status === 'no_data' && (
                             <span className="text-slate-400">Sem preço</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )
+          ) : feedTab === 'entries' ? (
+            upcomingEntries.length === 0 ? (
+              <div className="p-5 text-xs text-center text-slate-500 dark:text-slate-400">
+                Nenhuma entrada futura confirmada na janela atual do Tempo Real.
+              </div>
+            ) : (
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 text-slate-500 dark:text-slate-400">
+                    <th className="py-2 px-3 text-left font-medium">Horário</th>
+                    <th className="py-2 px-2 text-left font-medium">Ativo</th>
+                    <th className="py-2 px-2 text-left font-medium">Base</th>
+                    <th className="py-2 px-3 text-right font-medium">Ação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
+                  {upcomingEntries.map((p, idx) => {
+                    const existing = opsByPatternId.get(p.id);
+                    const isReserved = existing?.status === 'reserved';
+                    const isOpen = existing?.status === 'open';
+                    const canEnter = p.dominantDirection === 'up' || p.dominantDirection === 'down';
+                    const closeTime = p.windowAnalysis?.closeTime;
+                    const secondsToStart = p.nextTimestamp - nowSeconds;
+                    const isNext = idx === 0;
+                    const cellBorderClass = isNext || isReserved || isOpen
+                      ? 'border-y border-sky-400/70 dark:border-sky-500/60'
+                      : '';
+                    return (
+                      <tr
+                        key={p.id}
+                        className={isNext || isReserved || isOpen ? 'bg-sky-50/40 dark:bg-sky-950/20' : ''}
+                      >
+                        <td
+                          className={`py-2.5 px-3 font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap ${cellBorderClass} ${
+                            isNext || isReserved || isOpen ? 'border-l-2 border-l-sky-500 dark:border-l-sky-400' : ''
+                          }`}
+                        >
+                          <div className="font-semibold">
+                            {p.timeSlot}
+                            {closeTime && <span className="text-slate-400 font-normal"> → {closeTime}</span>}
+                          </div>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            {isOpen
+                              ? `Fecha em ${formatCountdown(p.nextTimestamp + defaultLiveDuration * 60 - nowSeconds)}`
+                              : secondsToStart > 0
+                                ? `Em ${formatCountdown(secondsToStart)}`
+                                : 'Agora'}
+                          </span>
+                        </td>
+                        <td className={`py-2.5 px-2 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap ${cellBorderClass}`}>
+                          {p.assetSymbol}
+                        </td>
+                        <td className={`py-2.5 px-2 font-medium whitespace-nowrap ${directionTextClass(p.dominantDirection)} ${cellBorderClass}`}>
+                          {directionSymbol(p.dominantDirection)} {directionLabel(p.dominantDirection)}
+                          <span className="block text-[10px] font-mono text-slate-400">
+                            {p.matchCount}/{p.requiredWeeks}
+                          </span>
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 text-right whitespace-nowrap ${cellBorderClass} ${
+                            isNext || isReserved || isOpen ? 'border-r border-r-sky-400/70 dark:border-r-sky-500/60' : ''
+                          }`}
+                        >
+                          {isOpen ? (
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 motion-safe:animate-pulse" />
+                              Em aberto
+                            </span>
+                          ) : isReserved ? (
+                            <button
+                              type="button"
+                              onClick={() => handleReserveEntry(p)}
+                              className="px-2.5 py-1.5 text-[11px] font-semibold rounded-md border border-sky-500 text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/40 transition-colors cursor-pointer"
+                            >
+                              Reservada
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!canEnter}
+                              onClick={() => handleReserveEntry(p)}
+                              className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md text-white transition-colors disabled:opacity-40 cursor-pointer ${
+                                p.dominantDirection === 'down'
+                                  ? 'bg-rose-600 hover:bg-rose-700'
+                                  : 'bg-emerald-600 hover:bg-emerald-700'
+                              }`}
+                            >
+                              Entrada
+                            </button>
                           )}
                         </td>
                       </tr>

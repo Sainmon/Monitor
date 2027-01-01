@@ -263,7 +263,7 @@ export default function App() {
             <OperationView
               connection={api.connection}
               overview={api.overview}
-              assets={api.assets}
+              liveWatchlist={api.liveWatchlist}
               liveTicks={api.liveTicks}
               fetchAssetCandles={api.fetchAssetCandles}
               onSetBalanceMode={api.setBalanceMode}

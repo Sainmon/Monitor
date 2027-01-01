@@ -35,7 +35,7 @@ export function OperationCandleChart({
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
   const visibleCandles = useMemo(() => {
-    const maxBars = 34;
+    const maxBars = 28;
     return candles.length > maxBars ? candles.slice(candles.length - maxBars) : candles;
   }, [candles]);
 
@@ -60,7 +60,7 @@ export function OperationCandleChart({
 
   if (loading && visibleCandles.length === 0) {
     return (
-      <div className="h-[248px] flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
+      <div className="h-[144px] flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
         Carregando candles reais...
       </div>
     );
@@ -68,23 +68,23 @@ export function OperationCandleChart({
 
   if (visibleCandles.length === 0 || !metrics) {
     return (
-      <div className="h-[248px] flex flex-col items-center justify-center px-6 text-center gap-1.5">
+      <div className="h-[144px] flex flex-col items-center justify-center px-6 text-center gap-1">
         <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
           Sem candles M1 carregados para este ativo
         </span>
         <span className="text-[11px] text-slate-500 dark:text-slate-400 max-w-xs">
-          Conecte-se à IQ Option e colete o histórico M1 na aba Conexão IQ Option para visualizar o gráfico real.
+          Colete o histórico M1 na aba Conexão IQ Option para visualizar o gráfico real.
         </span>
       </div>
     );
   }
 
   const W = 520;
-  const H = 248;
+  const H = 160;
   const padLeft = 10;
   const padRight = 74;
-  const padTop = 18;
-  const padBottom = 26;
+  const padTop = 12;
+  const padBottom = 22;
   const plotW = W - padLeft - padRight;
   const plotH = H - padTop - padBottom;
 
@@ -138,7 +138,7 @@ export function OperationCandleChart({
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="w-full h-[228px] sm:h-[252px] block touch-pan-y"
+        className="w-full h-[142px] sm:h-[160px] block touch-pan-y"
         role="img"
         aria-label={`Gráfico real de candles ${timeframeMinutes}m`}
         onMouseLeave={() => setHoveredIndex(null)}
