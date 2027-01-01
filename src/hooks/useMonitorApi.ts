@@ -44,6 +44,9 @@ export function useMonitorApi() {
 
   const assetsRef = useRef<IqOptionAsset[]>([]);
   assetsRef.current = assets;
+  const prevConnStateRef = useRef<ConnectionStatus['state']>('disconnected');
+  const refreshLiveRef = useRef<(() => Promise<void>) | null>(null);
+  const refreshAssetsRef = useRef<(() => Promise<IqOptionAsset[]>) | null>(null);
 
   const authFetch = useCallback(async <T,>(url: string, options: RequestInit = {}): Promise<T> => {
     const token = tokenRef.current;
@@ -110,14 +113,23 @@ export function useMonitorApi() {
             setLiveWatchlist(payload.liveWatchlist);
             break;
           }
-          case 'connection:status':
-            setConnection(msg.data as ConnectionStatus);
+          case 'connection:status': {
+            const nextStatus = msg.data as ConnectionStatus;
+            const prevState = prevConnStateRef.current;
+            prevConnStateRef.current = nextStatus.state;
+            setConnection(nextStatus);
+            if (nextStatus.state === 'connected' && prevState !== 'connected') {
+              void refreshAssetsRef.current?.().catch(() => {});
+              void refreshLiveRef.current?.().catch(() => {});
+            }
             break;
+          }
           case 'assets:updated':
             setAssets(msg.data as IqOptionAsset[]);
             break;
           case 'overview:updated':
             setOverview(msg.data as MonitorOverview);
+            void refreshLiveRef.current?.().catch(() => {});
             break;
           case 'analysis:progress': {
             const summary = msg.data as AssetAnalysisSummary;
@@ -290,6 +302,7 @@ export function useMonitorApi() {
     setAssets(data.assets);
     return data.assets;
   }, [authFetch]);
+  refreshAssetsRef.current = refreshAssets;
 
   const setAssetMonitored = useCallback(
     async (assetId: number, monitored: boolean) => {
@@ -302,6 +315,7 @@ export function useMonitorApi() {
       );
       setAssets(data.assets);
       setOverview(data.overview);
+      void refreshLiveRef.current?.().catch(() => {});
       return data;
     },
     [authFetch],
@@ -317,6 +331,7 @@ export function useMonitorApi() {
         },
       );
       setOverview(data.overview);
+      await refreshLiveRef.current?.().catch(() => {});
       return data.summary;
     },
     [authFetch],
@@ -330,6 +345,7 @@ export function useMonitorApi() {
       );
       setOverview(data.overview);
       setAssets(data.assets);
+      void refreshLiveRef.current?.().catch(() => {});
       return data;
     },
     [authFetch],
@@ -400,6 +416,7 @@ export function useMonitorApi() {
     const data = await authFetch<{ items: PatternRecord[] }>('/api/live');
     setLiveWatchlist(data.items);
   }, [authFetch]);
+  refreshLiveRef.current = refreshLiveWatchlist;
 
   const fetchDailyReport = useCallback(
     async (params?: { date?: string; durationMinutes?: number }) => {

@@ -168,6 +168,7 @@ export function OperationView({
 
   const [candles, setCandles] = useState<CandleM1[]>([]);
   const [chartLoading, setChartLoading] = useState(false);
+  const [manualRefreshSpin, setManualRefreshSpin] = useState(false);
   const [ops, setOps] = useState<RegisteredOperation[]>(() => loadSavedOps());
   const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1000));
 
@@ -211,6 +212,18 @@ export function OperationView({
     [fetchAssetCandles],
   );
 
+  const handleManualChartRefresh = async () => {
+    if (selectedAssetId === null) return;
+    setManualRefreshSpin(true);
+    const start = Date.now();
+    try {
+      await loadCandles(selectedAssetId);
+    } finally {
+      const remaining = Math.max(0, 450 - (Date.now() - start));
+      window.setTimeout(() => setManualRefreshSpin(false), remaining);
+    }
+  };
+
   useEffect(() => {
     if (selectedAssetId !== null) {
       void loadCandles(selectedAssetId);
@@ -243,9 +256,13 @@ export function OperationView({
     const needsTransition = ops.some(
       (o) =>
         (o.status === 'reserved' && nowSeconds >= o.openedAt) ||
+        (o.status === 'open' && o.entryPrice === undefined) ||
         (o.status === 'open' && nowSeconds >= o.closesAt),
     );
     if (!needsTransition) return;
+
+    let enteredAssetId: number | null = null;
+    let enteredAny = false;
 
     setOps((prev) =>
       prev.map((o) => {
@@ -275,6 +292,27 @@ export function OperationView({
             entryPrice: entryPrice ?? current.entryPrice,
             status: 'open',
           };
+          enteredAny = true;
+          if (nowSeconds < current.closesAt) {
+            enteredAssetId = current.assetId;
+          }
+        } else if (current.status === 'open' && current.entryPrice === undefined) {
+          // Backfill real entry price if the opening candle tick arrived just after transition
+          const startTick = liveTicks.find(
+            (t) => t.assetId === current.assetId && t.candle.from <= current.openedAt && t.candle.to > current.openedAt,
+          );
+          const startCandle =
+            current.assetId === selectedAssetId
+              ? candles.find((c) => c.from <= current.openedAt && c.to > current.openedAt)
+              : undefined;
+          const backfilled =
+            matchedPattern?.windowAnalysis?.open ??
+            matchedPattern?.currentCandle?.open ??
+            startTick?.candle.open ??
+            startCandle?.open;
+          if (backfilled !== undefined) {
+            current = { ...current, entryPrice: backfilled };
+          }
         }
 
         // Open -> Settled automatically at closesAt using real closing candle price
@@ -310,7 +348,14 @@ export function OperationView({
         return current;
       }),
     );
-  }, [nowSeconds, ops, liveTicks, liveWatchlist, candles, selectedAssetId]);
+
+    if (enteredAny) {
+      setFeedTab('ops');
+      if (enteredAssetId !== null && selectableAssets.some((a) => a.id === enteredAssetId)) {
+        setSelectedAssetId(enteredAssetId);
+      }
+    }
+  }, [nowSeconds, ops, liveTicks, liveWatchlist, candles, selectedAssetId, selectableAssets]);
 
   const selectedAsset = selectableAssets.find((a) => a.id === selectedAssetId) ?? null;
   const assetOptions: Array<DropdownOption<number>> = useMemo(
@@ -532,12 +577,12 @@ export function OperationView({
           ))}
           <button
             type="button"
-            disabled={selectedAssetId === null || chartLoading}
-            onClick={() => selectedAssetId !== null && void loadCandles(selectedAssetId)}
+            disabled={selectedAssetId === null || chartLoading || manualRefreshSpin}
+            onClick={() => void handleManualChartRefresh()}
             aria-label="Atualizar gráfico"
             className="p-2 rounded-md border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 disabled:opacity-40 cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${chartLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${chartLoading || manualRefreshSpin ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>

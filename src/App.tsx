@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   CandlestickChart,
@@ -34,11 +34,97 @@ const TIMEZONES = [
   { value: 'America/New_York', label: 'Nova York' },
 ];
 
+const BACKGROUND_LOGOUT_MS = 10 * 60 * 1000; // 10 minutes minimized in background
+const HIDDEN_AT_KEY = 'monitor_m1_hidden_at';
+
 export default function App() {
   const api = useMonitorApi();
-  const [activeTab, setActiveTab] = useState<NavTab>('live');
+  const [activeTab, setActiveTab] = useState<NavTab>('connection');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(true);
+  const bgTimerRef = useRef<number | null>(null);
+  const connStateRef = useRef(api.connection.state);
+  connStateRef.current = api.connection.state;
+  const disconnectRef = useRef(api.disconnect);
+  disconnectRef.current = api.disconnect;
+
+  // Keep session alive briefly in background; after timeout, close session and return to Conexão
+  useEffect(() => {
+    const clearBgTimer = () => {
+      if (bgTimerRef.current !== null) {
+        window.clearTimeout(bgTimerRef.current);
+        bgTimerRef.current = null;
+      }
+    };
+
+    const forceLogoutIfExpired = () => {
+      let raw: string | null = null;
+      try {
+        raw = window.localStorage.getItem(HIDDEN_AT_KEY);
+      } catch {
+        raw = null;
+      }
+      if (!raw) return;
+      const hiddenAt = Number(raw);
+      if (Number.isFinite(hiddenAt) && Date.now() - hiddenAt >= BACKGROUND_LOGOUT_MS) {
+        try {
+          window.localStorage.removeItem(HIDDEN_AT_KEY);
+        } catch {
+          // ignore
+        }
+        if (connStateRef.current === 'connected') {
+          void disconnectRef.current().catch(() => {});
+        }
+        setActiveTab('connection');
+      } else {
+        try {
+          window.localStorage.removeItem(HIDDEN_AT_KEY);
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    // Check immediately when reopening the app/PWA after being closed/minimized
+    forceLogoutIfExpired();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        try {
+          window.localStorage.setItem(HIDDEN_AT_KEY, String(Date.now()));
+        } catch {
+          // ignore
+        }
+        clearBgTimer();
+        bgTimerRef.current = window.setTimeout(() => {
+          bgTimerRef.current = null;
+          if (document.visibilityState === 'hidden' && connStateRef.current === 'connected') {
+            void disconnectRef.current().catch(() => {});
+            setActiveTab('connection');
+          }
+        }, BACKGROUND_LOGOUT_MS);
+      } else {
+        clearBgTimer();
+        forceLogoutIfExpired();
+      }
+    };
+
+    const handlePageHide = () => {
+      try {
+        window.localStorage.setItem(HIDDEN_AT_KEY, String(Date.now()));
+      } catch {
+        // ignore
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      clearBgTimer();
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -51,7 +137,7 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
-  const activeTitle = NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Tempo Real';
+  const activeTitle = NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Conexão IQ Option';
   const isConnected = api.connection.state === 'connected';
 
   if (api.bootLoading) {
@@ -229,7 +315,7 @@ export default function App() {
               liveWatchlist={api.liveWatchlist}
               liveTicks={api.liveTicks}
               onToggleMonitoring={(active) => void api.toggleMonitoring(active)}
-              onRefreshLive={() => void api.refreshLiveWatchlist()}
+              onRefreshLive={() => api.refreshLiveWatchlist()}
               onUpdateConfig={(patch) => void api.updateAnalysisConfig(patch)}
               onNavigateConnection={() => handleNavigate('connection')}
             />

@@ -69,6 +69,7 @@ export function DailyFilterView({ overview, fetchDailyReport }: DailyFilterViewP
 
   const [report, setReport] = useState<DailyReportResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [manualRefreshSpin, setManualRefreshSpin] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1000));
@@ -243,6 +244,17 @@ export function DailyFilterView({ overview, fetchDailyReport }: DailyFilterViewP
     setVisibleCount(200);
   };
 
+  const handleManualRefresh = async () => {
+    setManualRefreshSpin(true);
+    const minSpin = new Promise((resolve) => window.setTimeout(resolve, 450));
+    try {
+      await Promise.all([loadReport(selectedDate, durationMinutes), minSpin]);
+    } finally {
+      setManualRefreshSpin(false);
+    }
+  };
+
+  const isRefreshing = loading || manualRefreshSpin;
   const canGoNext = selectedDate < overview.referenceDate;
 
   return (
@@ -284,12 +296,12 @@ export function DailyFilterView({ overview, fetchDailyReport }: DailyFilterViewP
           />
           <button
             type="button"
-            onClick={() => void loadReport(selectedDate, durationMinutes)}
-            disabled={loading}
+            onClick={() => void handleManualRefresh()}
+            disabled={isRefreshing}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Atualizar relatório
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            {isRefreshing ? 'Atualizando...' : 'Atualizar relatório'}
           </button>
         </div>
       </div>

@@ -389,11 +389,21 @@ async function startServer(): Promise<void> {
     }
   });
 
+  const server = http.createServer(app);
+
   // Frontend mounting (Vite middleware in dev, dist/ in production)
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        allowedHosts: true,
+        ws: {
+          server,
+          path: '/__vite_hmr',
+        },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -410,10 +420,21 @@ async function startServer(): Promise<void> {
     });
   }
 
-  const server = http.createServer(app);
-
   // Real-time WebSocket server sharing port 3000 with authenticated session handshake
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  // Use noServer so upgrades for Vite's /__vite_hmr path are never destroyed by our /ws server.
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (req, socket, head) => {
+    try {
+      const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+      if (pathname === '/ws') {
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          wss.emit('connection', ws, req);
+        });
+      }
+    } catch {
+      socket.destroy();
+    }
+  });
   const authenticatedSockets = new Set<WebSocket>();
 
   wss.on('connection', (ws) => {

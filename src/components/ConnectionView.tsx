@@ -145,7 +145,8 @@ export function ConnectionView({
         if (st.state === 'connected') {
           setTwoFactorCode('');
           setPassword('');
-          setFeedback('Autenticação 2FA concluída e sessão conectada.');
+          setFeedback('Autenticação 2FA concluída e sessão conectada. Atualizando ativos...');
+          void handleRefreshAssets();
         } else if (st.state === 'error' || st.state === '2fa_required') {
           setError(st.message ?? 'Código 2FA inválido.');
         }
@@ -153,7 +154,8 @@ export function ConnectionView({
         const st = await onConnectCredentials(email, password, mode);
         setPassword(''); // Always clear password from React memory immediately after send
         if (st.state === 'connected') {
-          setFeedback('Conectado à IQ Option com sucesso.');
+          setFeedback('Conectado à IQ Option com sucesso. Atualizando ativos...');
+          void handleRefreshAssets();
         } else if (st.state === '2fa_required') {
           setFeedback('Código 2FA solicitado pela IQ Option.');
         } else {
@@ -163,7 +165,8 @@ export function ConnectionView({
         const st = await onConnectSsid(ssid, mode);
         setSsid(''); // Clear SSID from React state immediately after send
         if (st.state === 'connected') {
-          setFeedback('Conectado via sessão SSID com sucesso.');
+          setFeedback('Conectado via sessão SSID com sucesso. Atualizando ativos...');
+          void handleRefreshAssets();
         } else {
           setError(st.message ?? 'SSID inválido ou recusado.');
         }

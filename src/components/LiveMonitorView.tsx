@@ -23,7 +23,7 @@ interface LiveMonitorViewProps {
   liveWatchlist: PatternRecord[];
   liveTicks: LiveTickEntry[];
   onToggleMonitoring: (active: boolean) => void;
-  onRefreshLive: () => void;
+  onRefreshLive: () => Promise<void> | void;
   onUpdateConfig: (patch: { liveDurationMinutes?: number }) => void;
   onNavigateConnection: () => void;
 }
@@ -127,7 +127,20 @@ export function LiveMonitorView({
   const weeksCount = overview.config.weeksCount;
 
   const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1000));
+  const [refreshing, setRefreshing] = useState(false);
   const refreshedClosuresRef = useRef<Set<string>>(new Set());
+
+  const handleManualRefresh = async () => {
+    setRefreshing(true);
+    const start = Date.now();
+    try {
+      await onRefreshLive();
+    } finally {
+      const elapsed = Date.now() - start;
+      const remaining = Math.max(0, 450 - elapsed);
+      window.setTimeout(() => setRefreshing(false), remaining);
+    }
+  };
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -224,11 +237,12 @@ export function LiveMonitorView({
           />
           <button
             type="button"
-            onClick={onRefreshLive}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+            disabled={refreshing}
+            onClick={() => void handleManualRefresh()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Atualizar janela
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            {refreshing ? 'Atualizando...' : 'Atualizar janela'}
           </button>
           <button
             type="button"
