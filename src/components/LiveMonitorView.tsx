@@ -137,9 +137,25 @@ export function LiveMonitorView({
   }, []);
 
   const evaluatedRows = useMemo(() => {
-    return liveWatchlist.map((p) => ({
+    const raw = liveWatchlist.map((p) => ({
       pattern: p,
       state: evaluateRowResult({ p, durationMinutes, nowSeconds }),
+    }));
+    let nextStartTs: number | null = null;
+    for (const { pattern, state } of raw) {
+      if (!state.inProgress && !state.closed && pattern.nextTimestamp > nowSeconds) {
+        if (nextStartTs === null || pattern.nextTimestamp < nextStartTs) {
+          nextStartTs = pattern.nextTimestamp;
+        }
+      }
+    }
+    return raw.map((row) => ({
+      ...row,
+      isNext:
+        nextStartTs !== null &&
+        !row.state.inProgress &&
+        !row.state.closed &&
+        row.pattern.nextTimestamp === nextStartTs,
     }));
   }, [liveWatchlist, durationMinutes, nowSeconds]);
 
@@ -333,17 +349,25 @@ export function LiveMonitorView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
-                {evaluatedRows.map(({ pattern: p, state }) => {
+                {evaluatedRows.map(({ pattern: p, state, isNext }) => {
                   const secondsLeft = state.endTs - nowSeconds;
                   const secondsToStart = p.nextTimestamp - nowSeconds;
+                  const isHighlighted = state.inProgress || isNext;
+                  const cellBorderClass = isHighlighted
+                    ? 'border-y border-sky-400/70 dark:border-sky-500/60'
+                    : '';
                   return (
                     <tr
                       key={p.id}
                       className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors ${
-                        state.inProgress ? 'bg-emerald-50/25 dark:bg-emerald-950/15' : ''
+                        isHighlighted ? 'bg-sky-50/45 dark:bg-sky-950/25' : ''
                       }`}
                     >
-                      <td className="py-3 px-4 font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                      <td
+                        className={`py-3 px-4 font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap ${cellBorderClass} ${
+                          isHighlighted ? 'border-l-2 border-l-sky-500 dark:border-l-sky-400' : ''
+                        }`}
+                      >
                         <div className="inline-flex items-center gap-2">
                           <span>
                             {state.startTime} <span className="text-slate-400 font-normal">→</span> {state.closeTime}
@@ -357,15 +381,24 @@ export function LiveMonitorView({
                               Atual
                             </span>
                           )}
+                          {isNext && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-sky-600 dark:text-sky-400">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0"
+                                aria-hidden="true"
+                              />
+                              Próximo
+                            </span>
+                          )}
                         </div>
                       </td>
-                      <td className="py-3 px-3 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                      <td className={`py-3 px-3 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap ${cellBorderClass}`}>
                         {p.assetSymbol}
                       </td>
-                      <td className={`py-3 px-3 font-medium whitespace-nowrap ${directionTextClass(p.dominantDirection)}`}>
+                      <td className={`py-3 px-3 font-medium whitespace-nowrap ${directionTextClass(p.dominantDirection)} ${cellBorderClass}`}>
                         {directionSymbol(p.dominantDirection)} {directionLabel(p.dominantDirection)} ({p.matchCount}/{p.requiredWeeks})
                       </td>
-                      <td className="py-3 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                      <td className={`py-3 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap ${cellBorderClass}`}>
                         {state.open !== undefined && state.close !== undefined ? (
                           <span>
                             {formatPrice(state.open)} / {formatPrice(state.close)}
@@ -379,12 +412,12 @@ export function LiveMonitorView({
                           <span className="text-slate-400 dark:text-slate-500">Aguardando abertura</span>
                         )}
                       </td>
-                      <td className={`py-3 px-3 font-medium whitespace-nowrap ${directionTextClass(state.direction ?? null)}`}>
+                      <td className={`py-3 px-3 font-medium whitespace-nowrap ${directionTextClass(state.direction ?? null)} ${cellBorderClass}`}>
                         {state.direction
                           ? `${directionSymbol(state.direction)} ${directionLabel(state.direction)}`
                           : '—'}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      <td className={`py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap ${cellBorderClass}`}>
                         {state.inProgress ? (
                           <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                             Falta {formatCountdown(secondsLeft)}
@@ -401,7 +434,11 @@ export function LiveMonitorView({
                           <span className="text-slate-400">—</span>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap font-medium">
+                      <td
+                        className={`py-3 px-4 text-right whitespace-nowrap font-medium ${cellBorderClass} ${
+                          isHighlighted ? 'border-r border-r-sky-400/70 dark:border-r-sky-500/60' : ''
+                        }`}
+                      >
                         {state.comparison === 'matched' && (
                           <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
                             Bateu ({durationMinutes}m)
