@@ -345,6 +345,15 @@ export function useMonitorApi() {
     [authFetch],
   );
 
+  const fetchAssetCandles = useCallback(
+    async (assetId: number, limit = 120) => {
+      return authFetch<{ assetId: number; candles: CandleM1[] }>(
+        `/api/assets/${assetId}/candles?limit=${limit}`,
+      );
+    },
+    [authFetch],
+  );
+
   const fetchPatterns = useCallback(
     async (filters: PatternFilters) => {
       const params = new URLSearchParams();
@@ -444,6 +453,7 @@ export function useMonitorApi() {
     syncAssetHistory,
     removeAssetData,
     fetchAssetDetail,
+    fetchAssetCandles,
     fetchPatterns,
     toggleMonitoring,
     updateTimezone,

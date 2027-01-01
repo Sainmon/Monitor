@@ -295,6 +295,19 @@ export class MonitorService {
     return { summary, patterns };
   }
 
+  public getRecentCandles(assetId: number, limit = 120): CandleM1[] {
+    const safeLimit = Math.min(360, Math.max(10, Math.floor(limit)));
+    const stored = this.storage.loadCandles(assetId);
+    const merged = new Map<number, CandleM1>(stored);
+    const latest = this.latestCandles.get(assetId);
+    if (latest) {
+      merged.set(latest.from, latest);
+    }
+    const sorted = Array.from(merged.values()).sort((a, b) => a.from - b.from);
+    if (sorted.length <= safeLimit) return sorted;
+    return sorted.slice(sorted.length - safeLimit);
+  }
+
   public queryPatterns(filters: PatternFilters): { items: PatternRecord[]; total: number } {
     return filterPatterns(this.getAllPatterns(), filters);
   }
