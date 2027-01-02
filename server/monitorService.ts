@@ -53,6 +53,7 @@ export class MonitorService {
   private lastCompatibility: CompatibilityReport | null = null;
   private listeners = new Set<(event: MonitorEventPayload) => void>();
   private livePersistTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  private recentCandleFetches = new Map<number, Promise<CandleM1[]>>();
 
   constructor() {
     this.storage = new MonitorStorage();
@@ -306,6 +307,57 @@ export class MonitorService {
     const sorted = Array.from(merged.values()).sort((a, b) => a.from - b.from);
     if (sorted.length <= safeLimit) return sorted;
     return sorted.slice(sorted.length - safeLimit);
+  }
+
+  public async fetchRecentCandles(assetId: number, limit = 160): Promise<CandleM1[]> {
+    const safeLimit = Math.min(360, Math.max(10, Math.floor(limit)));
+    const current = this.getRecentCandles(assetId, safeLimit);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const newestFrom = current.length > 0 ? current[current.length - 1].from : 0;
+    const isStale = current.length < Math.min(safeLimit, 28) || nowSeconds - newestFrom > 180;
+
+    if (!this.iqClient.isConnected() || !isStale) {
+      return current;
+    }
+
+    const inFlight = this.recentCandleFetches.get(assetId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const task = (async () => {
+      try {
+        const fetched = await this.iqClient.fetchCandlesBatch(
+          assetId,
+          nowSeconds,
+          Math.max(safeLimit, 160),
+        );
+        if (fetched.length > 0) {
+          this.storage.upsertCandles(assetId, fetched, true);
+          const latestFetched = fetched.reduce((acc, c) => (c.from > acc.from ? c : acc), fetched[0]);
+          const existingLatest = this.latestCandles.get(assetId);
+          if (!existingLatest || latestFetched.from >= existingLatest.from) {
+            this.latestCandles.set(assetId, latestFetched);
+          }
+          const summary = this.summaries.get(assetId);
+          if (summary) {
+            summary.lastCandleAt = Math.max(summary.lastCandleAt ?? 0, latestFetched.from);
+            summary.candlesCount = this.storage.loadCandles(assetId).size;
+          }
+        }
+        if (this.state.monitoringActive && this.state.monitoredAssetIds.includes(assetId)) {
+          this.iqClient.subscribeLiveCandles(assetId);
+        }
+      } catch {
+        // Fall back gracefully to stored real candles when live fetch fails or market is closed
+      } finally {
+        this.recentCandleFetches.delete(assetId);
+      }
+      return this.getRecentCandles(assetId, safeLimit);
+    })();
+
+    this.recentCandleFetches.set(assetId, task);
+    return task;
   }
 
   public queryPatterns(filters: PatternFilters): { items: PatternRecord[]; total: number } {

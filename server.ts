@@ -264,15 +264,20 @@ async function startServer(): Promise<void> {
     res.json(detail);
   });
 
-  app.get('/api/assets/:id/candles', requireSession, (req, res) => {
+  app.get('/api/assets/:id/candles', requireSession, async (req, res) => {
     const assetId = parsePositiveInt(req.params.id);
     if (!assetId) {
       res.status(400).json({ error: 'ID de ativo inválido.' });
       return;
     }
     const limit = parseBoundedInt(req.query.limit, 10, 360) ?? 120;
-    const candles = monitor.getRecentCandles(assetId, limit);
-    res.json({ assetId, candles });
+    try {
+      const candles = await monitor.fetchRecentCandles(assetId, limit);
+      res.json({ assetId, candles });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao carregar candles reais.';
+      res.status(500).json({ error: msg });
+    }
   });
 
   // Overview, Patterns Explorer & Live Watchlist

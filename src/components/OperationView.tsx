@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -168,9 +168,11 @@ export function OperationView({
 
   const [candles, setCandles] = useState<CandleM1[]>([]);
   const [chartLoading, setChartLoading] = useState(false);
+  const [chartError, setChartError] = useState<string | null>(null);
   const [manualRefreshSpin, setManualRefreshSpin] = useState(false);
   const [ops, setOps] = useState<RegisteredOperation[]>(() => loadSavedOps());
   const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1000));
+  const candleReqIdRef = useRef(0);
 
   useEffect(() => {
     if (selectableAssets.length === 0) {
@@ -199,14 +201,21 @@ export function OperationView({
 
   const loadCandles = useCallback(
     async (assetId: number) => {
+      const reqId = ++candleReqIdRef.current;
       setChartLoading(true);
+      setChartError(null);
       try {
         const res = await fetchAssetCandles(assetId, 160);
-        setCandles(res.candles);
-      } catch {
+        if (candleReqIdRef.current !== reqId) return;
+        setCandles(Array.isArray(res?.candles) ? res.candles : []);
+      } catch (err) {
+        if (candleReqIdRef.current !== reqId) return;
+        setChartError(err instanceof Error ? err.message : 'Erro ao buscar candles reais.');
         setCandles([]);
       } finally {
-        setChartLoading(false);
+        if (candleReqIdRef.current === reqId) {
+          setChartLoading(false);
+        }
       }
     },
     [fetchAssetCandles],
@@ -224,13 +233,19 @@ export function OperationView({
     }
   };
 
+  const hasCandlesForSelectedAsset =
+    selectedAssetId !== null &&
+    (selectableAssets.find((a) => a.id === selectedAssetId)?.candlesCount ?? 0) > 0;
+
   useEffect(() => {
     if (selectedAssetId !== null) {
       void loadCandles(selectedAssetId);
     } else {
+      candleReqIdRef.current++;
       setCandles([]);
+      setChartError(null);
     }
-  }, [selectedAssetId, loadCandles]);
+  }, [selectedAssetId, isConnected, hasCandlesForSelectedAsset, loadCandles]);
 
   // Merge incoming real-time WebSocket M1 ticks for the active asset directly onto the chart
   useEffect(() => {
@@ -596,6 +611,7 @@ export function OperationView({
           activeEntryPrice={activeOpForAsset?.entryPrice}
           activeEntryDirection={activeOpForAsset?.direction}
           loading={chartLoading}
+          error={chartError}
         />
 
         {/* Real Bullish / Bearish Balance Bar */}
@@ -625,10 +641,10 @@ export function OperationView({
       </div>
 
       {/* Mobile One-Handed Entry Controls */}
-      <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] p-3.5 space-y-3">
-        <div className="grid grid-cols-2 gap-2.5">
+      <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-[#111827] p-3 space-y-2.5">
+        <div className="grid grid-cols-2 gap-2">
           {/* Expiration Stepper */}
-          <div className="border border-slate-200 dark:border-slate-700 rounded-md bg-slate-50 dark:bg-[#0B0F17] flex items-center justify-between px-1.5 py-1.5">
+          <div className="border border-slate-200 dark:border-slate-700 rounded-md bg-slate-50 dark:bg-[#0B0F17] flex items-center justify-between px-1.5 py-1">
             <button
               type="button"
               disabled={expirationIdx <= 0}
@@ -636,7 +652,7 @@ export function OperationView({
               className="p-1.5 rounded text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
               aria-label="Diminuir tempo"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-3.5 h-3.5" />
             </button>
             <div className="text-center leading-tight">
               <span className="block text-[10px] text-slate-500 dark:text-slate-400">Tempo</span>
@@ -651,19 +667,19 @@ export function OperationView({
               className="p-1.5 rounded text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
               aria-label="Aumentar tempo"
             >
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
           {/* Amount Stepper */}
-          <div className="border border-slate-200 dark:border-slate-700 rounded-md bg-slate-50 dark:bg-[#0B0F17] flex items-center justify-between px-1.5 py-1.5">
+          <div className="border border-slate-200 dark:border-slate-700 rounded-md bg-slate-50 dark:bg-[#0B0F17] flex items-center justify-between px-1.5 py-1">
             <button
               type="button"
               onClick={() => setAmount((v) => Math.max(1, v - (v >= 50 ? 10 : 1)))}
               className="p-1.5 rounded text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
               aria-label="Diminuir valor"
             >
-              <Minus className="w-4 h-4" />
+              <Minus className="w-3.5 h-3.5" />
             </button>
             <div className="text-center leading-tight min-w-0">
               <label htmlFor="op-amount" className="block text-[10px] text-slate-500 dark:text-slate-400">
@@ -685,29 +701,29 @@ export function OperationView({
               className="p-1.5 rounded text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
               aria-label="Aumentar valor"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Big Mobile-Friendly PUT / CALL Action Buttons */}
-        <div className="grid grid-cols-2 gap-2.5">
+        {/* Compact Mobile PUT / CALL Action Buttons */}
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             disabled={!selectedAsset || latestPrice === undefined}
             onClick={() => handleRegister('down')}
-            className="flex items-center justify-center gap-2 py-3.5 px-4 rounded-md bg-rose-600 hover:bg-rose-700 active:scale-[0.99] text-white font-display text-sm font-semibold transition-all disabled:opacity-40 cursor-pointer"
+            className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-rose-600 hover:bg-rose-700 active:scale-[0.99] text-white font-display text-xs font-semibold transition-all disabled:opacity-40 cursor-pointer"
           >
-            <ArrowDown className="w-4 h-4 shrink-0" />
+            <ArrowDown className="w-3.5 h-3.5 shrink-0" />
             Abaixo
           </button>
           <button
             type="button"
             disabled={!selectedAsset || latestPrice === undefined}
             onClick={() => handleRegister('up')}
-            className="flex items-center justify-center gap-2 py-3.5 px-4 rounded-md bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-display text-sm font-semibold transition-all disabled:opacity-40 cursor-pointer"
+            className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-display text-xs font-semibold transition-all disabled:opacity-40 cursor-pointer"
           >
-            <ArrowUp className="w-4 h-4 shrink-0" />
+            <ArrowUp className="w-3.5 h-3.5 shrink-0" />
             Acima
           </button>
         </div>

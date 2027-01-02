@@ -9,6 +9,7 @@ interface OperationCandleChartProps {
   activeEntryPrice?: number;
   activeEntryDirection?: 'up' | 'down';
   loading?: boolean;
+  error?: string | null;
 }
 
 function formatAxisTime(unixSeconds: number, timezone: string): string {
@@ -31,12 +32,32 @@ export function OperationCandleChart({
   activeEntryPrice,
   activeEntryDirection,
   loading = false,
+  error = null,
 }: OperationCandleChartProps) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
   const visibleCandles = useMemo(() => {
     const maxBars = 28;
-    return candles.length > maxBars ? candles.slice(candles.length - maxBars) : candles;
+    const valid = candles
+      .filter(
+        (c) =>
+          c &&
+          Number.isFinite(c.from) &&
+          Number.isFinite(c.open) &&
+          Number.isFinite(c.close),
+      )
+      .map((c) => {
+        const rawMin = Number.isFinite(c.min) ? c.min : Math.min(c.open, c.close);
+        const rawMax = Number.isFinite(c.max) ? c.max : Math.max(c.open, c.close);
+        return {
+          ...c,
+          min: Math.min(rawMin, c.open, c.close),
+          max: Math.max(rawMax, c.open, c.close),
+          direction: (c.close > c.open ? 'up' : c.close < c.open ? 'down' : 'doji') as CandleM1['direction'],
+        };
+      })
+      .sort((a, b) => a.from - b.from);
+    return valid.length > maxBars ? valid.slice(valid.length - maxBars) : valid;
   }, [candles]);
 
   const metrics = useMemo(() => {
@@ -47,28 +68,48 @@ export function OperationCandleChart({
       if (c.min < minPrice) minPrice = c.min;
       if (c.max > maxPrice) maxPrice = c.max;
     }
-    if (activeEntryPrice !== undefined && Number.isFinite(activeEntryPrice)) {
+    const baseSpan = maxPrice - minPrice;
+    const includeEntry =
+      activeEntryPrice !== undefined &&
+      Number.isFinite(activeEntryPrice) &&
+      activeEntryPrice > 0 &&
+      (baseSpan === 0 || Math.abs(activeEntryPrice - (minPrice + maxPrice) / 2) <= baseSpan * 2.5);
+    if (includeEntry && activeEntryPrice !== undefined) {
       if (activeEntryPrice < minPrice) minPrice = activeEntryPrice;
       if (activeEntryPrice > maxPrice) maxPrice = activeEntryPrice;
     }
     const rawSpan = maxPrice - minPrice;
-    const pad = rawSpan > 0 ? rawSpan * 0.14 : Math.max(minPrice * 0.0005, 0.0001);
+    const pad = rawSpan > 0 ? rawSpan * 0.14 : Math.max(Math.abs(minPrice) * 0.0005, 0.0001);
     const low = minPrice - pad;
     const high = maxPrice + pad;
-    return { low, high, span: high - low };
+    const span = high - low || 0.0001;
+    return { low, high, span, showEntryLine: includeEntry };
   }, [visibleCandles, activeEntryPrice]);
 
   if (loading && visibleCandles.length === 0) {
     return (
-      <div className="h-[144px] flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
+      <div className="h-[152px] flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
         Carregando candles reais...
+      </div>
+    );
+  }
+
+  if (error && visibleCandles.length === 0) {
+    return (
+      <div className="h-[152px] flex flex-col items-center justify-center px-6 text-center gap-1">
+        <span className="text-xs font-medium text-rose-600 dark:text-rose-400">
+          Não foi possível carregar o gráfico
+        </span>
+        <span className="text-[11px] text-slate-500 dark:text-slate-400 max-w-xs">
+          {error}
+        </span>
       </div>
     );
   }
 
   if (visibleCandles.length === 0 || !metrics) {
     return (
-      <div className="h-[144px] flex flex-col items-center justify-center px-6 text-center gap-1">
+      <div className="h-[152px] flex flex-col items-center justify-center px-6 text-center gap-1">
         <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
           Sem candles M1 carregados para este ativo
         </span>
@@ -138,7 +179,9 @@ export function OperationCandleChart({
 
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className="w-full h-[142px] sm:h-[160px] block touch-pan-y"
+        width="100%"
+        preserveAspectRatio="xMidYMid meet"
+        className="w-full min-h-[148px] h-[152px] sm:h-[168px] block touch-pan-y"
         role="img"
         aria-label={`Gráfico real de candles ${timeframeMinutes}m`}
         onMouseLeave={() => setHoveredIndex(null)}
@@ -168,7 +211,7 @@ export function OperationCandleChart({
         ))}
 
         {/* Active entry price reference line */}
-        {activeEntryPrice !== undefined && Number.isFinite(activeEntryPrice) && (
+        {metrics.showEntryLine && activeEntryPrice !== undefined && Number.isFinite(activeEntryPrice) && (
           <g>
             <line
               x1={padLeft}
